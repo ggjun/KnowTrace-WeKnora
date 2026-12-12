@@ -1,5 +1,9 @@
 mod topics;
 pub use topics::*;
+mod projects;
+pub use projects::{Project, ProjectInput};
+mod tasks;
+pub use tasks::{ProjectTask, StageDraft, TaskChange, TaskDraft};
 use self::files::AttachmentLink;
 pub use self::files::{Attachment, FileChange, FileView};
 use crate::memory_markdown::{self, conclusion, excerpt, EvidenceSource, Suggestion};
@@ -42,6 +46,7 @@ pub struct RepositoryInput {
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     pub root: String,
+    pub projects: Vec<Project>,
     pub repositories: Vec<Repository>,
     pub warnings: Vec<String>,
 }
@@ -312,6 +317,8 @@ impl Vault {
             upgrade.commit().map_err(|e| e.to_string())?;
         }
         topics::initialize(&db, &root)?;
+        projects::initialize(&db)?;
+        tasks::initialize(&db)?;
         let mut vault = Self {
             root,
             db,
@@ -341,6 +348,7 @@ impl Vault {
         repositories.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Workspace {
             root: self.root.display().to_string(),
+            projects: self.projects()?,
             repositories,
             warnings: self.warnings.clone(),
         })
@@ -435,6 +443,7 @@ impl Vault {
         topics::update_repository(&mut self.db, &self.root, id, &repository.id, &revisions)?;
         if repository.id != id {
             self.update_file_repository(id, &repository.id)?;
+            self.db.execute("UPDATE projects SET git_id=?2, default_id=CASE WHEN default_id=?1 THEN ?2 ELSE default_id END WHERE git_id=?1",params![id,repository.id]).map_err(|e|e.to_string())?;
             self.repositories.remove(id);
         }
         self.repositories
@@ -479,6 +488,9 @@ impl Vault {
     }
 
     pub fn delete_repository(&mut self, id: &str) -> Result<(), String> {
+        if self.projects()?.iter().any(|p| p.contains(id)) {
+            return Err("仓库仍关联项目，请先调整项目的仓库依据".into());
+        }
         let repository = self.repositories.get(id).ok_or("未找到这个仓库")?;
         let memories = self.search(Some(id), "")?;
         let ids: BTreeSet<_> = memories.iter().map(|memory| memory.id.as_str()).collect();

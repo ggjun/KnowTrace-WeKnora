@@ -372,3 +372,57 @@ fn config_theme_and_standalone_theme_import_flow_persist_after_reopen() {
     assert_eq!(reopened.config().codex_directory, config.codex_directory);
     assert!(reopened.config().chat.has_api_key && reopened.config().embedding.has_api_key);
 }
+
+#[test]
+fn repeated_legacy_imports_keep_project_defaults_and_local_tasks() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = state_in(directory.path(), None);
+    let (project, task_id) = {
+        let mut current = state.vault.lock().unwrap();
+        let vault = current.as_mut().unwrap();
+        let project = vault
+            .save_project(storage::ProjectInput {
+                root: directory.path().join("local-codex").display().to_string(),
+                git: false,
+                folder: true,
+                default_basis: "folder".into(),
+            })
+            .unwrap();
+        let draft =
+            serde_json::from_value(json!({"title":"本地任务","stages":[{"name":"验收"}]})).unwrap();
+        let task = vault
+            .create_project_task(&project.id, draft, None)
+            .unwrap()
+            .task;
+        (project, task.id)
+    };
+    let config = directory.path().join("config.json");
+    fs::write(&config, json!({
+        "type":"aimemory.config","version":1,
+        "config":{"chat":{"baseUrl":"http://127.0.0.1:19003/v1","model":"chat-imported"},"embedding":{"baseUrl":"http://127.0.0.1:19004/v1","model":"embedding-imported"},"archiveEnabled":false,"keepInTray":false}
+    }).to_string()).unwrap();
+    let memories = directory.path().join("memories.json");
+    write_memory_package(&memories);
+    for _ in 0..2 {
+        for (kind, path) in [
+            (transfer::TransferKind::Memories, &memories),
+            (transfer::TransferKind::Config, &config),
+        ] {
+            let token = preview_token(&state, kind, path);
+            apply_transfer(&state, &token).unwrap();
+        }
+        let current = state.vault.lock().unwrap();
+        let vault = current.as_ref().unwrap();
+        assert_eq!(vault.projects().unwrap(), vec![project.clone()]);
+        assert_eq!(vault.project_tasks(&project.id, true).unwrap().len(), 1);
+        assert_eq!(
+            vault.project_task(&project.id, &task_id).unwrap().title,
+            "本地任务"
+        );
+        assert!(vault
+            .read("IMPORTED-A")
+            .unwrap()
+            .markdown
+            .contains("先读正文"));
+    }
+}

@@ -215,6 +215,68 @@ async fn workspace_refresh(state: State<'_, AppState>) -> Result<Workspace, Stri
 }
 
 #[tauri::command]
+async fn project_save(
+    input: storage::ProjectInput,
+    state: State<'_, AppState>,
+) -> Result<storage::Project, String> {
+    let _transition = state.workspace_transition.write().await;
+    let config = state
+        .settings
+        .lock()
+        .map_err(|e| e.to_string())?
+        .config()
+        .clone();
+    let mut current = state.vault.lock().map_err(|e| e.to_string())?;
+    let vault = current.as_mut().ok_or("请先打开记忆库")?;
+    let project = vault.save_project(input)?;
+    if let Some(pipeline) = state.pipeline.lock().map_err(|e| e.to_string())?.as_mut() {
+        archive::assign_waiting_projects(vault, pipeline, &config)?;
+    }
+    Ok(project)
+}
+
+#[tauri::command]
+fn project_tasks(
+    project_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<storage::ProjectTask>, String> {
+    let current = state.vault.lock().map_err(|e| e.to_string())?;
+    current
+        .as_ref()
+        .ok_or("请先打开记忆库")?
+        .project_tasks(&project_id, true)
+}
+
+#[tauri::command]
+fn save_project_task(
+    project_id: String,
+    task_id: Option<String>,
+    input: storage::TaskDraft,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut current = state.vault.lock().map_err(|e| e.to_string())?;
+    let vault = current.as_mut().ok_or("请先打开记忆库")?;
+    if let Some(id) = task_id {
+        vault.change_task(&project_id, &id, storage::TaskChange::UserEdit(input))?;
+    } else {
+        vault.create_project_task(&project_id, input, None)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn accept_project_task(
+    project_id: String,
+    task_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut current = state.vault.lock().map_err(|e| e.to_string())?;
+    let vault = current.as_mut().ok_or("请先打开记忆库")?;
+    vault.change_task(&project_id, &task_id, storage::TaskChange::Accept)?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn repository_add(
     input: RepositoryInput,
     state: State<'_, AppState>,
@@ -227,9 +289,14 @@ async fn repository_add(
 }
 
 #[tauri::command]
-async fn repository_link_checkout(id: String, path: String, state: State<'_, AppState>) -> Result<Repository, String> {
+async fn repository_link_checkout(
+    id: String,
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<Repository, String> {
     let mut vault = state.vault.lock().map_err(|e| e.to_string())?;
-    vault.as_mut().ok_or("请先打开记忆库")?.link_repository_checkout(&id, &path)
+    let vault = vault.as_mut().ok_or("请先打开记忆库")?;
+    vault.link_project_checkout(&id, &path)
 }
 
 #[tauri::command]
@@ -623,13 +690,7 @@ fn apply_settings_change(state: &AppState, change: SettingsChange) -> Result<Set
     };
     if let Some(root) = state.workspace_root()? {
         state.with_workspace(&root, |vault, pipeline| {
-            let known = vault.workspace()?.repositories;
-            for folder in &config.repository_roots {
-                if known.iter().any(|repository| repository.id == folder.id && repository.basis == "folder") {
-                    vault.ensure_folder_repository(&folder.id, &folder.path)?;
-                }
-            }
-            archive::assign_waiting_folders(pipeline, &config)?;
+            archive::assign_waiting_projects(vault, pipeline, &config)?;
             pipeline.sync_embeddings(
                 vault,
                 &archive::embedding_key(&config.embedding),
@@ -1016,6 +1077,10 @@ pub fn run() {
             workspace_migrate,
             workspace_refresh,
             repository_add,
+            project_save,
+            project_tasks,
+            save_project_task,
+            accept_project_task,
             repository_link_checkout,
             repository_update,
             repository_delete,

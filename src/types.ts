@@ -1,4 +1,5 @@
 export interface Repository {
+  basis?: 'git' | 'folder';
   id: string;
   name: string;
   remote: string;
@@ -7,9 +8,69 @@ export interface Repository {
 }
 
 export interface Workspace {
+  projects?: Project[];
   root: string;
   repositories: Repository[];
   warnings: string[];
+}
+
+export interface Project {
+  id: string;
+  root: string;
+  gitId: string | null;
+  folderId: string | null;
+  defaultId: string | null;
+}
+
+export interface ProjectInput {
+  root: string;
+  git: boolean;
+  folder: boolean;
+  defaultBasis: 'git' | 'folder' | '';
+}
+
+export interface StageDraft {
+  id?: string;
+  name: string;
+  weight: number | null;
+}
+
+export interface TaskDraft {
+  title: string;
+  description: string;
+  needsReview: boolean;
+  stages: StageDraft[];
+}
+
+export interface TaskStage extends StageDraft {
+  assignmentId: number | null;
+  id: string;
+  share: number;
+  progress: number;
+  createdBy: string | null;
+  owner: string | null;
+}
+
+export interface StageReport {
+  assignmentId: number;
+  seq: number;
+  stageId: string;
+  stageName: string;
+  agent: string;
+  progress: number;
+  message: string;
+  reportedAt: string;
+}
+
+export interface ProjectTask extends TaskDraft {
+  id: string;
+  projectId: string;
+  createdBy: string | null;
+  status: 'pending' | 'running' | 'review' | 'completed';
+  progress: number;
+  stages: TaskStage[];
+  history: StageReport[];
+  updatedAt: string;
 }
 
 export interface RepositoryInput {

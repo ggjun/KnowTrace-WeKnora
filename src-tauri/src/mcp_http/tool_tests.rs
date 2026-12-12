@@ -22,6 +22,8 @@ use std::{
 };
 
 mod acceptance;
+mod project_scope;
+mod project_tasks;
 
 struct Client {
     _server: super::LocalHttpServer,
@@ -219,7 +221,9 @@ async fn http_search_defaults_to_current_repository_five_summaries_and_reads_on_
         .collect::<Vec<_>>();
     assert_eq!(
         names,
-        vec!["submit_memory", "propose_topic", "claim_memory_task", "submit_memory_task", "search_memories", "list_memory_sections", "read_memory"]
+        vec!["submit_memory", "propose_topic", "claim_memory_task", "submit_memory_task", "search_memories", "list_memory_sections", "read_memory",
+            "list_project_tasks", "get_project_task", "create_project_task", "claim_project_task",
+            "update_task_stages", "take_over_task_stage", "report_stage_progress"]
     );
     let first = client
         .call("search_memories", json!({"query":"为什么改成轮询"}))
@@ -316,11 +320,12 @@ async fn http_handshake_returns_server_and_tool_metadata() {
         env!("CARGO_PKG_VERSION")
     );
     let listed = client.service.list_all_tools().await.unwrap();
-    assert_eq!(listed.len(), 7);
+    assert_eq!(listed.len(), 14);
     for tool in listed {
         let tool = serde_json::to_value(tool).unwrap();
-        assert_eq!(tool["annotations"]["readOnlyHint"], !matches!(tool["name"].as_str().unwrap(), "submit_memory" | "claim_memory_task" | "submit_memory_task" | "propose_topic"));
-        assert_eq!(tool["annotations"]["destructiveHint"], false);
+        let name = tool["name"].as_str().unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], matches!(name, "search_memories" | "list_memory_sections" | "read_memory" | "list_project_tasks" | "get_project_task"));
+        assert_eq!(tool["annotations"]["destructiveHint"], matches!(name, "update_task_stages" | "take_over_task_stage"));
         assert!(tool["description"].as_str().unwrap().len() > 0);
     }
 }

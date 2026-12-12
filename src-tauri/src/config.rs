@@ -53,7 +53,7 @@ pub struct ServiceConfig {
     pub has_api_key: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderRoot {
     pub id: String,
@@ -303,27 +303,29 @@ impl SettingsStore {
         if !matches!(input.repository_mode.as_str(), "git" | "folder") {
             return Err("仓库依据无效".into());
         }
-        for root in &mut input.repository_roots {
-            let path = Path::new(root.path.trim())
-                .canonicalize()
-                .map_err(|e| format!("项目目录 {} 无法访问：{e}", root.path))?;
-            if !path.is_dir() {
-                return Err(format!("项目目录不是文件夹：{}", path.display()));
+        if self.config.repository_roots != input.repository_roots {
+            for root in &mut input.repository_roots {
+                let path = Path::new(root.path.trim())
+                    .canonicalize()
+                    .map_err(|e| format!("项目目录 {} 无法访问：{e}", root.path))?;
+                if !path.is_dir() {
+                    return Err(format!("项目目录不是文件夹：{}", path.display()));
+                }
+                root.path = path.display().to_string();
+                if root.id.is_empty() {
+                    root.id = format!("folder-{}", uuid::Uuid::new_v4().simple());
+                }
+                if !root.id.starts_with("folder-") || root.id.contains(['/', '\\']) {
+                    return Err("文件夹身份无效".into());
+                }
             }
-            root.path = path.display().to_string();
-            if root.id.is_empty() {
-                root.id = format!("folder-{}", uuid::Uuid::new_v4().simple());
-            }
-            if !root.id.starts_with("folder-") || root.id.contains(['/', '\\']) {
-                return Err("文件夹身份无效".into());
-            }
-        }
-        for (index, root) in input.repository_roots.iter().enumerate() {
-            if input.repository_roots[..index]
-                .iter()
-                .any(|other| other.id == root.id || other.path == root.path)
-            {
-                return Err("项目目录或身份重复".into());
+            for (index, root) in input.repository_roots.iter().enumerate() {
+                if input.repository_roots[..index]
+                    .iter()
+                    .any(|other| other.id == root.id || other.path == root.path)
+                {
+                    return Err("项目目录或身份重复".into());
+                }
             }
         }
         let mut next = AppConfig {

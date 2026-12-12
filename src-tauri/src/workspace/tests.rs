@@ -695,3 +695,112 @@ fn activating_archive_always_persists_the_new_baseline_even_when_one_was_saved_b
             .unwrap();
     assert_eq!(saved["archiveStartedAt"].as_str(), baseline.as_deref());
 }
+
+#[test]
+fn project_tasks_survive_rebuild_failed_move_and_migration_after_report() {
+    use crate::storage::{ProjectInput, TaskChange, TaskDraft};
+    let directory = tempfile::tempdir().unwrap();
+    let state = state_in(directory.path());
+    let cwd = directory.path().join("checkout");
+    fs::create_dir(&cwd).unwrap();
+    let source = state.workspace_root().unwrap().unwrap();
+    let (project, task_id, stage_id, key) = {
+        let mut current = state.vault.lock().unwrap();
+        let vault = current.as_mut().unwrap();
+        let p = vault
+            .save_project(ProjectInput {
+                root: cwd.display().to_string(),
+                git: false,
+                folder: true,
+                default_basis: "folder".into(),
+            })
+            .unwrap();
+        let draft: TaskDraft = serde_json::from_value(serde_json::json!({
+            "title":"登录","needsReview":true,"stages":[{"name":"页面","weight":100}]
+        }))
+        .unwrap();
+        let task = vault.create_project_task(&p.id, draft, None).unwrap().task;
+        let stage = task.stages[0].id.clone();
+        let r = vault
+            .change_task(
+                &p.id,
+                &task.id,
+                TaskChange::Claim {
+                    stage_id: Some(stage.clone()),
+                    agent: "DeepSeek".into(),
+                    initial: vec![],
+                    edit_token: None,
+                    takeover: false,
+                },
+            )
+            .unwrap();
+        (p, task.id, stage, r.claim_receipt.unwrap())
+    };
+    let report = |receipt: String, progress| TaskChange::Report {
+        stage_id: stage_id.clone(),
+        receipt,
+        progress,
+        message: format!("进度 {progress}"),
+    };
+    let mut client = Vault::open(&source).unwrap();
+    client
+        .change_task(&project.id, &task_id, report(key.clone(), 30))
+        .unwrap();
+    let target = destination(directory.path());
+    fs::write(target.join("occupied"), b"existing").unwrap();
+    assert!(migrate(&state, &target).unwrap_err().contains("不是空目录"));
+    assert_eq!(state.workspace_root().unwrap(), Some(source));
+    let old = open(&state, None).unwrap();
+    assert_eq!(old.projects, vec![project.clone()]);
+    {
+        let mut current = state.vault.lock().unwrap();
+        let vault = current.as_mut().unwrap();
+        vault.rebuild().unwrap();
+        let task = vault.project_task(&project.id, &task_id).unwrap();
+        assert_eq!(task.progress, 30.);
+        assert_eq!(task.stages[0].owner.as_deref(), Some("DeepSeek"));
+        assert_eq!(task.stages[0].weight, Some(100.));
+    }
+    let target = directory.path().join("new-vault");
+    fs::create_dir(&target).unwrap();
+    client
+        .change_task(&project.id, &task_id, report(key, 65))
+        .unwrap();
+    let moved = migrate(&state, &target).unwrap();
+    assert_eq!(moved.projects, old.projects);
+    let mut dest = Vault::open(&target).unwrap();
+    let result = dest
+        .change_task(
+            &project.id,
+            &task_id,
+            TaskChange::Claim {
+                stage_id: Some(stage_id.clone()),
+                agent: "Codex".into(),
+                initial: vec![],
+                edit_token: None,
+                takeover: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(result.task.progress, 65.);
+    dest.change_task(
+        &project.id,
+        &task_id,
+        report(result.claim_receipt.unwrap(), 100),
+    )
+    .unwrap();
+    drop(dest);
+    open(&state, None).unwrap();
+    let mut current = state.vault.lock().unwrap();
+    let vault = current.as_mut().unwrap();
+    vault.rebuild().unwrap();
+    let task = vault.project_task(&project.id, &task_id).unwrap();
+    assert_eq!(task.status, "review");
+    assert_eq!(task.stages[0].id, stage_id);
+    assert_eq!(
+        task.history.iter().map(|r| r.progress).collect::<Vec<_>>(),
+        [100, 65, 30]
+    );
+    assert_eq!(task.history[0].agent, "Codex");
+    assert_eq!(task.history[1].agent, "DeepSeek");
+}

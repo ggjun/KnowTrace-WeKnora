@@ -10,7 +10,11 @@ use std::{
     time::Duration,
 };
 
+// MCP has a separate Vault connection. Keep resolving the active root and committing a task together.
+pub(crate) static PROJECT_TRANSITION: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 pub fn open(state: &AppState, path: Option<String>) -> Result<Workspace, String> {
+    let _tasks = PROJECT_TRANSITION.write().map_err(|e| e.to_string())?;
     let root = match path {
         Some(path) => PathBuf::from(path),
         None => match fs::read_to_string(&state.settings_path) {
@@ -25,7 +29,7 @@ pub fn open(state: &AppState, path: Option<String>) -> Result<Workspace, String>
             Err(error) => return Err(format!("无法读取记忆库配置：{error}")),
         },
     };
-    let vault = Vault::open(&root)?;
+    let mut vault = Vault::open(&root)?;
     let pipeline = Pipeline::open(&vault.root)?;
     if state
         .recovered_roots
@@ -41,6 +45,7 @@ pub fn open(state: &AppState, path: Option<String>) -> Result<Workspace, String>
         .map_err(|error| error.to_string())?
         .config()
         .clone();
+    vault.migrate_projects(&config.repository_mode, &config.repository_roots)?;
     pipeline.sync_embeddings(
         &vault,
         &archive::embedding_key(&config.embedding),
@@ -63,6 +68,7 @@ pub fn open(state: &AppState, path: Option<String>) -> Result<Workspace, String>
     Ok(workspace)
 }
 pub fn migrate(state: &AppState, destination: &Path) -> Result<Workspace, String> {
+    let _tasks = PROJECT_TRANSITION.write().map_err(|e| e.to_string())?;
     let mut current = state.vault.lock().map_err(|error| error.to_string())?;
     let source = current.as_ref().ok_or("请先打开记忆库")?;
     let destination = validate_destination(&source.root, destination)?;

@@ -292,9 +292,10 @@ impl Pipeline {
             (Ok(submitted), Ok(actual)) if submitted == actual => {},
             _ => return Ok(None),
         }
-        let memories: Vec<ExtractedMemory> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let mut memories: Vec<ExtractedMemory> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         let targets = memories.iter().filter_map(|memory| memory.target_id.as_deref()).collect();
         let topics = self.archive_topics_with_targets(turn, &targets)?;
+        crate::model_api::resolve_project_targets(&mut memories, turn, &topics, true);
         if crate::model_api::validate_memories(&memories, turn, &topics).is_err() {
             return Ok(None);
         }

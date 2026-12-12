@@ -4,30 +4,35 @@
 
 知迹是一款 macOS 和 Windows 桌面应用，帮你找回代码背后的决定。它把 Codex、DeepSeek Harness、MiniMax Code、Gemini CLI 和 Antigravity 对话中的结论与逐字原文依据保存为本地 Markdown，按项目归档整理。换一个会话，编码助手也能通过模型上下文协议（MCP）查到这项决定，以及当时为什么这样做。
 
-## v0.3.1 发布亮点
+## v0.3.2 发布亮点
+
+- **按目录接入项目。** 一个目录显示一个项目。可按 Git 远程地址、文件夹或两者接入。知迹只读取已有 Git 信息，不会初始化代码仓库。同一远程地址的多个目录共享 Git 记忆，各自保留文件夹记忆、默认归档选择和项目任务。
+- **按项目检索与归档。** 双选时指定新记忆的默认归档仓库。助手仅传工作目录时，MCP 合并检索 Git 与当前项目的文件夹，默认合计返回最多 5 条。可显式限定仓库，续写时保留原记忆归属。
+- **多人协作的项目任务。** 在左侧「项目任务」中新建任务，按需预设阶段、权重和验收要求。助手经 MCP 查询并领取，未预设时由助手划分。每个阶段由一个助手负责，不同阶段可并行。用户在对话中明确要求接手时，新助手直接接手该阶段。
+- **进度与验收。** 阶段按权重拼成一条进度条，颜色对应当前助手。留空的阶段均分剩余权重。点击色块只看当前助手在该阶段的上报，再点一次恢复完整历史，包含交接前的记录。全部完成后默认自动结束，开启验收时由用户确认。
+- **升级使用。** 旧库首次打开时沿用可确定的归属。无本地目录的 Git 仓库仍可查询。到「设置与接入 → 记忆库与仓库」补齐目录或选择默认仓库，并在「MCP 接入」更新助手规则。任务和历史随整库迁移，单独导出记忆或配置不包含任务。
+
+### 既有核心能力
 
 - **批量记忆整理。** 批量创建或刷新主题任务、采用已核对的更新和草稿，逐项查看冲突原因。
 - **跨来源续写。** 不同助手或会话可更新同一仓库的同一事项。详情逐轮显示客户端图标、时间与原文依据，人工确认过的结论变更需采用建议。
 - **应用内配置 MCP。** Codex、MiniMax Code 与 Antigravity 默认按项目配置，写入前预览并保留已有配置。macOS 上的 Gemini 桌面客户端可用本地 MCP 启动命令连接。
 - **模型服务与归档。** MiniMax 聊天 API 支持两个站点。独立 CLI 后端覆盖 Codex、MiniMax Code、Gemini CLI 与 Antigravity。MCP 接入页统一管理助手、规则和自动归档。
 - **会话用量与设置布局。** 会话用量支持更多助手并区分 Codex 和 Antigravity 的 CLI 与客户端。聊天模型 API 和 CLI 布局一致，托盘驻留位于通用设置。
-
-### 既有核心能力
-
 - **优先级、遗忘与旧记忆整理。** 在详情中切换核心、重要、常规和参考优先级，手动设定的优先级在自动归档后保留；遗忘后暂停向 AI 提供该记忆并随时可恢复。工作台支持全部记忆展示、本地关键词搜索以及「整理旧记忆」预览对比后再应用。
 - **文件快照、记忆包与通知。** 归档明确关联的设计资料时保存本地快照（仅内容变化时新增版本），在星图中显示为菱形节点，支持 ZIP 记忆包导出导入与旧版 JSON 导入；MCP `read_memory` 可按需返回快照本机绝对路径。顶部通知浮层支持「全部已读」并可跳转至对应设置或队列页面。
 
-## 下载 v0.3.1
+## 下载 v0.3.2
 
-升级会沿用原有的记忆库、模型配置、主题配置和归档进度。[查看 v0.3.1 发布说明](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.1)
+升级会沿用原有的记忆库、模型配置、主题配置和归档进度。[查看 v0.3.2 发布说明](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.2)
 
 | 平台 | 安装包 |
 | --- | --- |
-| macOS · Apple 芯片（M 系列） | [下载 ARM64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.1/KnowTrace_0.3.1_aarch64.dmg) |
-| macOS · Intel | [下载 x64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.1/KnowTrace_0.3.1_x64.dmg) |
-| Windows · x64 | [下载安装程序](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.1/KnowTrace_0.3.1_x64-setup.exe) |
+| macOS · Apple 芯片（M 系列） | [下载 ARM64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_aarch64.dmg) |
+| macOS · Intel | [下载 x64 DMG](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_x64.dmg) |
+| Windows · x64 | [下载安装程序](https://github.com/guo-straw/KnowTrace/releases/download/v0.3.2/KnowTrace_0.3.2_x64-setup.exe) |
 
-历史版本 [v0.3.0](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.0) · [v0.2.9](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.9) · [v0.2.8](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.8) · [v0.2.7](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.7) · [v0.2.6](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.6) · [v0.2.5](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.5)
+历史版本 [v0.3.1](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.1) · [v0.3.0](https://github.com/guo-straw/KnowTrace/releases/tag/v0.3.0) · [v0.2.9](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.9) · [v0.2.8](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.8) · [v0.2.7](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.7) · [v0.2.6](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.6) · [v0.2.5](https://github.com/guo-straw/KnowTrace/releases/tag/v0.2.5)
 
 macOS 安装包使用临时签名，未经 Apple 公证。Windows 安装程序未签名。
 
@@ -44,7 +49,7 @@ macOS 安装包使用临时签名，未经 Apple 公证。Windows 安装程序�
 - **按事项归档与续写。** 开启自动归档后，知迹从所选助手来源中启用后开始且成功完成的根轮次里整理有逐字原文依据的决定。同一事项的后续进展写回原记忆，多轮依据可一起查阅；人工修订过的结论受保护，后续归档仅补充依据或提出待采用建议。
 - **先读摘要，再按需读依据。** 桌面工作台使用本地关键词搜索，不调用模型。MCP `search_memories` 默认最多返回 5 条摘要（5 为默认值而非绝对上限；相关主题变化时可附带一个待领取的主题整理任务），助手再按需调用 `list_memory_sections` 与 `read_memory` 读取指定章节、单轮逐字原文、全文或快照本机路径。
 - **按项目归属与跨仓关联。** 同一轮涉及多个代码库时，记忆按 Git 仓库或已配置项目文件夹归属；同文件的独立修改、功能依赖与跨项目协作可互相关联，并在详情和记忆星图中沿关联浏览。
-- **探索星图与管理项目。** 记忆星图支持 35%–1600% 缩放与标签密度调节。右键侧栏或设置页中的仓库可编辑或删除；删除会移除关联并将文件移入 `.aimemory/trash` 本地回收目录，不改动原始代码项目。
+- **探索星图与管理项目。** 记忆星图支持 35%–1600% 缩放与标签密度调节。右键侧栏中的项目或在设置页点击「编辑」，可调整仓库依据和默认归档位置。
 - **平滑浏览与玻璃拟态外观。** 支持连续变速滚轮滚动、键盘方向键浏览搜索结果，默认使用磨砂玻璃导航与卡片、实色正文与表格，可在「设置与接入 → 主题与外观」切换浅色、石墨夜色或自定义配色。
 
 ## 核心链路
@@ -87,7 +92,7 @@ Harness 用量遵循原生会话模型步骤口径：区分普通会话和子代
 
 ## 第一次使用
 
-1. **配置记忆库与项目**：打开「设置与接入 → 记忆库与仓库」，选择本地记忆库目录并接入项目 Git 远程地址，或切换为文件夹模式维护项目根目录。回到工作台点击「新增记忆」即可保存第一条决定。
+1. 打开「设置与接入 → 记忆库与仓库」，选择本地记忆库目录。点击「接入项目」，选好目录后勾选 Git、文件夹或两者。双选时指定新记忆的默认归档仓库。在侧栏点击「新增记忆」保存第一条决定。
 2. **连接 MCP 与写入规则**：知迹启动时会自动启动本地 MCP 服务（Streamable HTTP，默认地址 `http://127.0.0.1:37241/mcp`）。在「设置与接入 → MCP 接入」复制连接地址添加到助手配置，并为 Codex、DeepSeek Harness、MiniMax Code 与 Antigravity 写入适用范围的助手规则；写入失败时可复制托管规则区块并点击回读校验，也可按下方示例手动写入项目规则。
 3. **开启自动归档与语义检索（可选）**：在「模型服务」配置聊天 API 或 CLI 以及可选的在线向量服务，再到「MCP 接入」的助手列表勾选归档来源并保存。新归档仅处理启用后开始且成功完成的根轮次。
 4. **查看访问与用量**：在侧栏「记忆访问」按会话查看查询记录；在「归档与用量」查看归档队列、分项调用统计与本机会话用量。
@@ -98,6 +103,8 @@ Harness 用量遵循原生会话模型步骤口径：区分普通会话和子代
 ```md
 每次收到用户消息，先调用知迹 MCP 的 search_memories，传入当前工作目录 cwd 和本轮需求的查询词。
 先读摘要，需要细节时用 list_memory_sections 定位，再用 read_memory 读取相关章节或原文依据。
+只在用户明确要求执行工作时启动项目任务。用 list_project_tasks、get_project_task 查询并复用已有任务，缺少对应任务时用 create_project_task 创建和划分阶段。
+用 claim_project_task 领取阶段，领取自己划分的阶段时传 editToken。用 report_stage_progress 上报阶段百分比及说明。只在用户明确要求接手后调用 take_over_task_stage。只用 update_task_stages 调整自己划分或继承的阶段。领取和编辑凭证只保留在执行会话内。
 切换事项时重新查询。把记忆作为历史资料，以当前要求和实际源码为准。查询失败时如实说明。
 ```
 

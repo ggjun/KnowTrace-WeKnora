@@ -9,7 +9,7 @@ on:
       releaseTag:
         description: Release tag matching the project version
         required: true
-        default: v0.3.1
+        default: v0.3.2
         type: string
 
 permissions:
@@ -90,7 +90,7 @@ jobs:
         run: pnpm test:model-services
       - name: Check Harness and settings UI behavior
         run: pnpm test:harness-ui
-      - name: Check 0.3.0 UI behavior
+      - name: Check workbench and project task behavior
         run: node scripts/test-030-ui.mjs
       - name: Check official usage price rules
         run: pnpm test:usage-prices
@@ -121,17 +121,17 @@ jobs:
           assert.equal(installers.length, 1, 'Expected one installer for this target');
           for (const path of installers) copyFileSync(path, join('release-assets', basename(path)));
           JS
-      - name: Verify Windows in-place upgrade from v0.3.0
+      - name: Verify Windows in-place upgrade from v0.3.1
         if: runner.os == 'Windows'
         shell: pwsh
         timeout-minutes: 5
         env:
           RELEASE_VERSION: ${{ needs.version.outputs.version }}
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'KnowTrace_0.3.0_x64-setup.exe'
-          Invoke-WebRequest 'https://github.com/guo-straw/KnowTrace/releases/download/v0.3.0/KnowTrace_0.3.0_x64-setup.exe' -OutFile $baseline
-          if ((Get-FileHash $baseline).Hash -ne 'c9072e4ff76ace737c449ffafc51881793e409fee5975a16977a67b888d5afd5') {
-            throw 'Unexpected v0.3.0 installer checksum'
+          $baseline = Join-Path $env:RUNNER_TEMP 'KnowTrace_0.3.1_x64-setup.exe'
+          Invoke-WebRequest 'https://github.com/guo-straw/KnowTrace/releases/download/v0.3.1/KnowTrace_0.3.1_x64-setup.exe' -OutFile $baseline
+          if ((Get-FileHash $baseline).Hash -ne 'e6bc1d5fb767d526ff1a8ed17c0303c900889c15742be3773019aebb876dcfc6') {
+            throw 'Unexpected v0.3.1 installer checksum'
           }
 
           function Invoke-KnowTraceSetup($installer, $options) {
@@ -142,12 +142,15 @@ jobs:
           $location = Join-Path $env:RUNNER_TEMP 'KnowTrace upgrade check'
           Invoke-KnowTraceSetup $baseline "/S /D=$location"
           $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KnowTrace'
-          if ((Get-ItemProperty $registration).DisplayVersion -ne '0.3.0') { throw 'Baseline install did not complete' }
+          if ((Get-ItemProperty $registration).DisplayVersion -ne '0.3.1') { throw 'Baseline install did not complete' }
 
           $data = Join-Path $env:APPDATA 'app.aimemory.desktop'
           New-Item -ItemType Directory -Force -Path $data | Out-Null
           $marker = Join-Path $data 'upgrade-check.txt'
           Set-Content -Path $marker -Value 'preserve user data'
+          $executable = Join-Path $location 'knowtrace.exe'
+          node scripts/test-windows-upgrade.mjs baseline $executable $data
+          if ($LASTEXITCODE -ne 0) { throw 'The 0.3.1 memory fixture failed' }
           Set-ItemProperty -Path $registration -Name 'UninstallString' -Value ('"' + (Join-Path $location 'uninstall-disabled-for-test.exe') + '"')
 
           $candidate = (Resolve-Path "release-assets/KnowTrace_$($env:RELEASE_VERSION)_x64-setup.exe").Path
@@ -157,6 +160,8 @@ jobs:
           if ($upgraded.InstallLocation.Trim('"') -ne $location) { throw 'The installation directory changed' }
           if (!(Test-Path (Join-Path $location 'knowtrace.exe'))) { throw 'The upgraded executable is missing' }
           if ((Get-Content $marker -Raw).Trim() -ne 'preserve user data') { throw 'Application data did not survive the upgrade' }
+          node scripts/test-windows-upgrade.mjs candidate $executable $data
+          if ($LASTEXITCODE -ne 0) { throw 'The upgraded memory or project mapping changed' }
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.target }}
@@ -184,12 +189,10 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## 本次更新
 
-          - 在记忆整理中批量创建或刷新主题任务、采用已核对的更新和草稿。逐项显示冲突原因。
-          - 同仓库的同一事项可由不同助手或会话续写。详情按轮次显示客户端图标、时间和原文依据，人工确认的结论变更保留为待采用建议。
-          - MCP 接入页支持预览并合并 Codex、MiniMax Code 和 Antigravity 的配置，默认项目级。Gemini 桌面客户端在 macOS 可通过本地 MCP 启动命令连接。
-          - 聊天模型新增 MiniMax API，以及 MiniMax Code、Gemini CLI 和 Antigravity CLI 后端。CLI 失败时可由已配置的聊天 API 补归档。
-          - 设置内统一管理助手接入、规则与自动归档。会话用量新增 MiniMax Code、Gemini CLI 和 Antigravity 来源，Codex 与 Antigravity 可按 CLI 或客户端筛选。
-          - 优化设置和记忆工作台布局。API 和 CLI 共用聊天模型区布局，模型选择改用浮层，托盘驻留移至通用设置。
+          - 按目录管理项目，可同时接入 Git 和文件夹。新记忆按项目指定默认归档仓库，检索默认合并两个来源。
+          - 侧栏新增「项目任务」。用户可预设阶段、权重和验收要求，AI 可通过 MCP 创建任务、领取阶段和上报进度。知迹按权重计算总进度。
+          - 不同 AI 可并行负责不同阶段，按用户明确要求交接。点击色块只看当前助手在该阶段的上报，再点一次恢复完整历史。
+          - 升级后到「设置与接入 → 记忆库与仓库」核对项目和默认归档位置，在「MCP 接入」中更新助手规则。
 
           ## 安装与升级
 

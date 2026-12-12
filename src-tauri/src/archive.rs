@@ -343,7 +343,7 @@ fn prepare_chat_from(
     vault: &mut crate::storage::Vault,
     pipeline: &mut Pipeline,
 ) -> Result<Option<ChatJob>, String> {
-    assign_waiting_folders(pipeline, config)?;
+    assign_waiting_projects(vault, pipeline, config)?;
     if pipeline.materialize(vault)? {
         pipeline.sync_embeddings(
             vault,
@@ -493,7 +493,12 @@ fn scan(state: &AppState, root: &Path, config: &AppConfig) -> Vec<String> {
     errors
 }
 
-fn scan_external(state: &AppState, root: &Path, config: &AppConfig, source: &str) -> Result<(), String> {
+fn scan_external(
+    state: &AppState,
+    root: &Path,
+    config: &AppConfig,
+    source: &str,
+) -> Result<(), String> {
     let key = external_sessions::source_key(source);
     let cursor = format!("{source}_scan_cursor");
     let (enabled_at, last_scan) = state.with_workspace(root, |_, pipeline| {
@@ -504,21 +509,29 @@ fn scan_external(state: &AppState, root: &Path, config: &AppConfig, source: &str
         pipeline.set_meta(&key, &time)?;
         Ok((time, None))
     })?;
-    let since = enabled_at.parse().map_err(|error: chrono::ParseError| error.to_string())?;
-    let last_scan = last_scan.and_then(|time| time.parse::<chrono::DateTime<Utc>>().ok()).unwrap_or(since).max(since);
+    let since = enabled_at
+        .parse()
+        .map_err(|error: chrono::ParseError| error.to_string())?;
+    let last_scan = last_scan
+        .and_then(|time| time.parse::<chrono::DateTime<Utc>>().ok())
+        .unwrap_or(since)
+        .max(since);
     let scan_until = Utc::now() - chrono::Duration::seconds(2);
     if scan_until <= last_scan {
         return Ok(());
     }
     let mut turns = external_sessions::read(source, since, last_scan, scan_until)?;
-    let originals = (config.repository_mode == "folder").then(|| turns.clone());
-    apply_repository_mode(&mut turns, config);
-    state.with_workspace(root, |_, pipeline| {
+    let originals = turns.clone();
+    state.with_workspace(root, |vault, pipeline| {
+        let track = route_turns(vault, &mut turns, config)?;
         if pipeline.meta(&key)?.as_deref() == Some(enabled_at.as_str()) {
             if !turns.is_empty() {
-                pipeline.ingest_external(&turns, originals.as_deref())?;
+                pipeline.ingest_external(&turns, track.then_some(originals.as_slice()))?;
             }
-            pipeline.set_meta(&cursor, &scan_until.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))?;
+            pipeline.set_meta(
+                &cursor,
+                &scan_until.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            )?;
         }
         Ok(())
     })
@@ -531,14 +544,15 @@ fn scan_codex(state: &AppState, root: &Path, config: &AppConfig) -> Result<(), S
     if !initialized {
         initialize_baseline(state, root, &config.codex_directory)?;
     }
-    let (enabled_at, cli_enabled_at, app_enabled_at, cursors) = state.with_workspace(root, |_, pipeline| {
-        Ok((
-            pipeline.meta("enabled_at")?.ok_or("归档起点尚未建立")?,
-            pipeline.meta("codex-cli_enabled_at")?,
-            pipeline.meta("codex-app_enabled_at")?,
-            pipeline.cursors()?,
-        ))
-    })?;
+    let (enabled_at, cli_enabled_at, app_enabled_at, cursors) =
+        state.with_workspace(root, |_, pipeline| {
+            Ok((
+                pipeline.meta("enabled_at")?.ok_or("归档起点尚未建立")?,
+                pipeline.meta("codex-cli_enabled_at")?,
+                pipeline.meta("codex-app_enabled_at")?,
+                pipeline.cursors()?,
+            ))
+        })?;
     for path in codex::list_rollouts(Path::new(&config.codex_directory))? {
         let cursor = cursors
             .get(&path)
@@ -555,17 +569,20 @@ fn scan_codex(state: &AppState, root: &Path, config: &AppConfig) -> Result<(), S
                 codex::CodexSurface::App => app_enabled_at.as_deref(),
                 codex::CodexSurface::Unknown => None,
             };
-            config.archives(surface.source()) && surface_cutoff.is_none_or(|cutoff| turn.completed_at.as_str() >= cutoff)
+            config.archives(surface.source())
+                && surface_cutoff.is_none_or(|cutoff| turn.completed_at.as_str() >= cutoff)
         });
         let originals = batch.turns.clone();
-        apply_repository_mode(&mut batch.turns, config);
         state.with_workspace(root, |vault, pipeline| {
             if pipeline.meta("enabled_at")?.as_deref() != Some(&enabled_at) {
                 return Ok(());
             }
             vault.release_topic_tasks_for_receipts(&batch.ended_claims)?;
-            if config.repository_mode == "folder" { pipeline.ingest_folder(false, &path, &batch.cursor, &batch.turns, &originals)?; }
-            else { pipeline.ingest(&path, &batch.cursor, &batch.turns)?; }
+            if route_turns(vault, &mut batch.turns, config)? {
+                pipeline.ingest_folder(false, &path, &batch.cursor, &batch.turns, &originals)?;
+            } else {
+                pipeline.ingest(&path, &batch.cursor, &batch.turns)?;
+            }
             if let Some(warning) = batch.warnings.last() {
                 pipeline.set_meta("scan_warning", warning)?;
             }
@@ -602,19 +619,28 @@ fn scan_harness(state: &AppState, root: &Path, config: &AppConfig) -> Result<(),
         match harness::read_turns(&path, &cursor, &enabled_at) {
             Ok(mut batch) => {
                 let originals = batch.turns.clone();
-                apply_repository_mode(&mut batch.turns, config);
                 state.with_workspace(root, |vault, pipeline| {
-                if pipeline.meta("harness_enabled_at")?.as_deref() != Some(&enabled_at) {
-                    return Ok(());
-                }
-                vault.release_topic_tasks_for_receipts(&batch.ended_claims)?;
-                if config.repository_mode == "folder" { pipeline.ingest_folder(true, &path, &batch.cursor, &batch.turns, &originals)?; }
-                else { pipeline.ingest_harness(&path, &batch.cursor, &batch.turns)?; }
-                if let Some(warning) = batch.warnings.last() {
-                    pipeline.set_meta("scan_warning", warning)?;
-                }
-                Ok(())
-            })? },
+                    if pipeline.meta("harness_enabled_at")?.as_deref() != Some(&enabled_at) {
+                        return Ok(());
+                    }
+                    vault.release_topic_tasks_for_receipts(&batch.ended_claims)?;
+                    if route_turns(vault, &mut batch.turns, config)? {
+                        pipeline.ingest_folder(
+                            true,
+                            &path,
+                            &batch.cursor,
+                            &batch.turns,
+                            &originals,
+                        )?;
+                    } else {
+                        pipeline.ingest_harness(&path, &batch.cursor, &batch.turns)?;
+                    }
+                    if let Some(warning) = batch.warnings.last() {
+                        pipeline.set_meta("scan_warning", warning)?;
+                    }
+                    Ok(())
+                })?
+            }
             Err(error) => errors.push(format!("{}：{error}", path.display())),
         }
     }
@@ -623,6 +649,40 @@ fn scan_harness(state: &AppState, root: &Path, config: &AppConfig) -> Result<(),
     } else {
         Err(errors.join("；"))
     }
+}
+
+fn route_turns(
+    vault: &crate::storage::Vault,
+    turns: &mut [CodexTurn],
+    config: &AppConfig,
+) -> Result<bool, String> {
+    let projects = vault.projects()?;
+    for turn in turns {
+        if let Some(project) = crate::storage::Project::matching(&projects, Path::new(&turn.cwd)) {
+            vault.route_project_turn(project, turn);
+        } else {
+            apply_repository_mode(std::slice::from_mut(turn), config);
+        }
+    }
+    Ok(!projects.is_empty() || config.repository_mode == "folder")
+}
+
+pub(crate) fn assign_waiting_projects(
+    vault: &crate::storage::Vault,
+    pipeline: &mut Pipeline,
+    config: &AppConfig,
+) -> Result<(), String> {
+    let projects = vault.projects()?;
+    if projects.is_empty() {
+        return assign_waiting_folders(pipeline, config);
+    }
+    for mut turn in pipeline.unassigned_turns()? {
+        if let Some(project) = crate::storage::Project::matching(&projects, Path::new(&turn.cwd)) {
+            vault.route_project_turn(project, &mut turn);
+            pipeline.assign_folder_turn(&turn)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn assign_waiting_folders(pipeline: &mut Pipeline, config: &AppConfig) -> Result<(), String> {

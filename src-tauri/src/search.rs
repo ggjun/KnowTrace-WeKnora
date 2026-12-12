@@ -102,13 +102,19 @@ pub struct SearchResponse {
 }
 
 impl SearchResponse {
-    fn finish(&mut self, limit: usize) {
+    fn finish(&mut self, limit: usize, offset: Option<usize>) {
         if self.search_mode != "group" && self.search_mode != "id" {
             self.results.sort_by(|a, b| {
                 b.match_tier
                     .cmp(&a.match_tier)
                     .then_with(|| b.memory.state.priority.cmp(&a.memory.state.priority))
             });
+            if let Some(skip) = offset {
+                self.total = Some(self.results.len());
+                self.has_more = Some(self.results.len() > skip.saturating_add(limit));
+                self.offset = Some(skip);
+                self.results.drain(..skip.min(self.results.len()));
+            }
             self.results.truncate(limit);
         }
         self.result_status = match self.results.first() {
@@ -236,7 +242,37 @@ impl SearchEngine {
         key: Option<String>,
         credentials: impl FnOnce() -> Result<ServiceCredentials, String>,
     ) -> Result<SearchResponse, String> {
+        self.search_scoped(request, None, key, credentials).await
+    }
+
+    pub(crate) async fn search_scoped(
+        &self,
+        request: SearchRequest,
+        second_repository: Option<&str>,
+        key: Option<String>,
+        credentials: impl FnOnce() -> Result<ServiceCredentials, String>,
+    ) -> Result<SearchResponse, String> {
         let (query, limit) = validate_request(&request)?;
+        let scope = |id: &str| {
+            request
+                .repository_id
+                .as_deref()
+                .is_none_or(|first| first == id || second_repository == Some(id))
+        };
+        let count = |snapshot: &IndexSnapshot| {
+            snapshot
+                .totals
+                .iter()
+                .filter(|(id, _)| scope(id))
+                .map(|(_, n)| *n)
+                .sum::<usize>()
+        };
+        // Ranking by current conclusion and priority must use the same candidate set on every page.
+        let window = if request.offset.is_some() || second_repository.is_some() {
+            usize::MAX
+        } else {
+            20
+        };
         let started = Instant::now();
         let calibration = key.as_deref().and_then(semantic_calibration);
         let exact_id = request.mode == SearchMode::Id
@@ -245,17 +281,8 @@ impl SearchEngine {
                 .any(|prefix| query.starts_with(prefix));
         let include_historical = request.include_historical || exact_id;
         let snapshot = self.snapshot(key.as_deref().unwrap_or(""), include_historical)?;
-        let in_scope = |memory: &MemorySummary| {
-            request
-                .repository_id
-                .as_ref()
-                .is_none_or(|id| &memory.repository_id == id)
-        };
-        let total = request
-            .repository_id
-            .as_ref()
-            .map(|id| snapshot.totals.get(id).copied().unwrap_or(0))
-            .unwrap_or_else(|| snapshot.totals.values().sum());
+        let in_scope = |memory: &MemorySummary| scope(&memory.repository_id);
+        let total = count(&snapshot);
         let ready = snapshot
             .entries
             .iter()
@@ -288,7 +315,7 @@ impl SearchEngine {
             let mut members = snapshot
                 .local
                 .iter()
-                .filter(|e| e.group == member.group)
+                .filter(|e| in_scope(&e.memory) && e.group == member.group)
                 .collect::<Vec<_>>();
             members.sort_by(|a, b| a.memory.id.cmp(&b.memory.id));
             let offset = request.offset.unwrap_or(0);
@@ -316,13 +343,7 @@ impl SearchEngine {
         } else {
             let keywords = KeywordQuery::new(&query);
             if request.mode == SearchMode::Keyword || ready == 0 || key.is_none() {
-                response.results = keyword_rank(
-                    &snapshot,
-                    request.repository_id.as_deref(),
-                    &keywords,
-                    limit.max(20),
-                    false,
-                );
+                response.results = keyword_rank(&snapshot, scope, &keywords, window, false);
                 if request.mode != SearchMode::Keyword {
                     response.fallback_reason = Some(
                         if key.is_none() {
@@ -341,11 +362,7 @@ impl SearchEngine {
                     .await;
                 let local_started = Instant::now();
                 let snapshot = self.snapshot(key.as_deref().unwrap(), include_historical)?;
-                let total = request
-                    .repository_id
-                    .as_ref()
-                    .map(|id| snapshot.totals.get(id).copied().unwrap_or(0))
-                    .unwrap_or_else(|| snapshot.totals.values().sum());
+                let total = count(&snapshot);
                 match vector {
                     Ok(vector) => {
                         response.query_vector_cached = vector.cached;
@@ -353,12 +370,8 @@ impl SearchEngine {
                         response.embedding_latency_ms = vector.latency_ms;
                         response.query_usage_reported = vector.usage_reported;
                         response.remote_requests = usize::from(!vector.cached);
-                        let (semantic, compatible) = rank(
-                            &snapshot.entries,
-                            request.repository_id.as_deref(),
-                            &vector.vector,
-                            limit.max(20),
-                        );
+                        let (semantic, compatible) =
+                            rank(&snapshot.entries, scope, &vector.vector, window);
                         let semantic = semantic
                             .into_iter()
                             .filter(|hit| {
@@ -376,21 +389,16 @@ impl SearchEngine {
                                 .iter()
                                 .any(|e| in_scope(&e.memory) && keywords.literal_match(&e.text));
                         if compatible == 0 {
-                            response.results = keyword_rank(
-                                &snapshot,
-                                request.repository_id.as_deref(),
-                                &keywords,
-                                limit.max(20),
-                                false,
-                            );
+                            response.results =
+                                keyword_rank(&snapshot, scope, &keywords, window, false);
                             response.fallback_reason =
                                 Some("查询向量维数与当前记忆索引不一致，已使用本地关键词".into());
                         } else {
                             let lexical = keyword_rank(
                                 &snapshot,
-                                request.repository_id.as_deref(),
+                                scope,
                                 &keywords,
-                                limit.max(20),
+                                window,
                                 !literal_match && response.pending_embeddings > 0,
                             );
                             let lexical_distinguishes = lexical.len() < semantic.len()
@@ -407,20 +415,14 @@ impl SearchEngine {
                                 response.search_mode = "semantic".into();
                                 response.score_kind = "cosine".into();
                             } else {
-                                response.results = fuse(semantic, lexical, limit.max(20));
+                                response.results = fuse(semantic, lexical, window);
                                 response.search_mode = "hybrid".into();
                                 response.score_kind = "rrf".into();
                             }
                         }
                     }
                     Err(error) => {
-                        response.results = keyword_rank(
-                            &snapshot,
-                            request.repository_id.as_deref(),
-                            &keywords,
-                            limit.max(20),
-                            false,
-                        );
+                        response.results = keyword_rank(&snapshot, scope, &keywords, window, false);
                         response.pending_embeddings = total
                             - snapshot
                                 .entries
@@ -461,14 +463,14 @@ impl SearchEngine {
                         }
                     }
                 }
-                response.finish(limit);
+                response.finish(limit, request.offset);
                 response.local_search_ms =
                     initial_ms + local_started.elapsed().as_secs_f64() * 1000.0;
                 self.record_search(&query, &response)?;
                 return Ok(response);
             }
         }
-        response.finish(limit);
+        response.finish(limit, request.offset);
         response.local_search_ms = started.elapsed().as_secs_f64() * 1000.0;
         self.record_search(&query, &response)?;
         Ok(response)
@@ -781,9 +783,6 @@ fn validate_request(request: &SearchRequest) -> Result<(String, usize), String> 
     if request.group_of.is_some() && (!query.is_empty() || request.mode != SearchMode::Auto) {
         return Err("groupOf 与 query、mode 互斥".into());
     }
-    if request.group_of.is_none() && request.offset.is_some() {
-        return Err("offset 仅用于分组分页".into());
-    }
     if request.group_of.is_none() && query.is_empty() {
         return Err("请输入检索内容".into());
     }
@@ -823,14 +822,14 @@ fn normalize_vector(mut vector: Vec<f32>) -> Result<Vec<f32>, String> {
 
 fn rank(
     entries: &[IndexedMemory],
-    repository: Option<&str>,
+    scope: impl Fn(&str) -> bool,
     query: &[f32],
     limit: usize,
 ) -> (Vec<SearchHit>, usize) {
     let mut groups: BTreeMap<&str, (&IndexedMemory, f64)> = BTreeMap::new();
     let mut compatible = 0;
     for entry in entries {
-        if repository.is_some_and(|id| entry.memory.repository_id != id)
+        if !scope(&entry.memory.repository_id)
             || entry.vector.len() != query.len()
         {
             continue;
@@ -951,14 +950,14 @@ fn local_hit(
 
 fn keyword_rank(
     snapshot: &IndexSnapshot,
-    repository: Option<&str>,
+    scope: impl Fn(&str) -> bool,
     query: &KeywordQuery,
     limit: usize,
     pending_only: bool,
 ) -> Vec<SearchHit> {
     let mut groups: BTreeMap<&str, (&LocalMemory, usize)> = BTreeMap::new();
     for entry in &snapshot.local {
-        if repository.is_some_and(|id| entry.memory.repository_id != id)
+        if !scope(&entry.memory.repository_id)
             || pending_only && entry.memory.embedding_status == "ready"
             || !query.version_matches(&entry.text)
         {

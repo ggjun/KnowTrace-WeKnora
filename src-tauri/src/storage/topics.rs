@@ -884,6 +884,16 @@ impl Vault {
         memories: &[super::MemorySummary],
         max_chars: usize,
     ) -> Result<CompactContext, String> {
+        self.compact_project_context(&[repository_id],query,memories,max_chars)
+    }
+
+    pub(crate) fn compact_project_context(
+        &self,
+        repositories: &[&str],
+        query: &str,
+        memories: &[super::MemorySummary],
+        max_chars: usize,
+    ) -> Result<CompactContext, String> {
         let mut seen_memories = BTreeSet::new();
         let mut active = memories
             .iter()
@@ -916,7 +926,11 @@ impl Vault {
             ));
         }
         let mut seen_topics = BTreeSet::new();
-        for topic in self.matching_topics(repository_id, query, &ids)? {
+        let mut topics = Vec::new();
+        for id in repositories {
+            topics.extend(self.matching_topics(id, query, &ids)?);
+        }
+        for topic in topics {
             if !seen_topics.insert(topic.id.clone()) {
                 continue;
             }

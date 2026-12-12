@@ -903,7 +903,7 @@ async fn failed_cli_without_available_api_does_not_claim_a_fallback_request() {
 
 #[test]
 fn unassigned_folder_keeps_submission_receipt_until_repository_is_known() {
-    use crate::{config::FolderRoot, model_api::ArchiveOp};
+    use crate::{storage::ProjectInput, model_api::ArchiveOp};
     let mut fixture = Fixture::new(&["codex"]);
     fixture.config.repository_mode = "folder".into(); fixture.config.repository_roots.clear();
     let (vault, mut pipeline) = fixture.workspace();
@@ -924,16 +924,22 @@ fn unassigned_folder_keeps_submission_receipt_until_repository_is_known() {
     assert_eq!(pipeline.status(true, None, false, None).unwrap().recent_turns[0].status, "unassigned");
     drop(pipeline); drop(vault);
     let (mut vault, mut pipeline) = fixture.workspace();
-    fixture.config.repository_roots = vec![FolderRoot {id:"folder-stable".into(),path:project.display().to_string()}];
-    assign_waiting_folders(&mut pipeline, &fixture.config).unwrap();
+    let saved = vault.save_project(ProjectInput {
+        root: project.display().to_string(), git: false, folder: true, default_basis: "folder".into(),
+    }).unwrap();
+    assign_waiting_projects(&vault, &mut pipeline, &fixture.config).unwrap();
     assert!(pipeline.next_turn().unwrap().is_none());
     pipeline.materialize(&mut vault).unwrap();
     let status = pipeline.status(true, None, false, None).unwrap();
     assert_eq!(status.assistant_turns, 1); assert_eq!(status.api_requests, 0);
     assert_eq!(vault.search(None, "").unwrap().len(), 1);
     assert!(fs::read_to_string(&vault.search(None, "").unwrap()[0].path).unwrap().contains(USER));
+    drop(vault);
+    drop(pipeline);
+    let (mut vault, mut pipeline) = fixture.workspace();
+    assert_eq!(vault.search(saved.folder_id.as_deref(), "").unwrap().len(), 1);
     pipeline.ingest_folder(false, &fixture.codex, &batch.cursor, &turns, &originals).unwrap();
-    assign_waiting_folders(&mut pipeline, &fixture.config).unwrap();
+    assign_waiting_projects(&vault, &mut pipeline, &fixture.config).unwrap();
     pipeline.materialize(&mut vault).unwrap();
     assert_eq!(vault.search(None, "").unwrap().len(), 1);
 }
@@ -1053,4 +1059,227 @@ async fn missing_key_recovers_existing_failed_and_pending_vectors_without_erasin
     assert_eq!(status.memory_embedding_requests, 3); assert_eq!(status.memory_embedding_input_tokens, 10);
     assert!(status.memory_embedding_usage_incomplete);
     assert_eq!(api.requests().len(), 3);
+}
+
+#[test]
+fn project_scope_archive_adopts_one_target_and_preserves_updates() {
+    use crate::model_api::ArchiveOp;
+    use crate::storage::ProjectInput;
+    let fixture = Fixture::new(&["codex"]);
+    let (mut vault, mut pipeline) = fixture.workspace();
+    let project = fixture.directory.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    assert!(crate::git::command()
+        .current_dir(&project)
+        .args(["init", "-q"])
+        .status()
+        .unwrap()
+        .success());
+    assert!(crate::git::command()
+        .current_dir(&project)
+        .args([
+            "config",
+            "remote.origin.url",
+            "https://example.org/org/project.git"
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let mut target = None;
+    let mut folder = None;
+    for (n, basis) in ["folder", "git", "git"].into_iter().enumerate() {
+        let p = vault
+            .save_project(ProjectInput {
+                root: project.display().to_string(),
+                git: true,
+                folder: true,
+                default_basis: basis.into(),
+            })
+            .unwrap();
+        let update = n == 2;
+        let receipt = pipeline
+            .submit_memory(
+                &project.display().to_string(),
+                &[ExtractedMemory {
+                    op: Some(if update {
+                        ArchiveOp::Update
+                    } else {
+                        ArchiveOp::Create
+                    }),
+                    target_id: if update { target.clone() } else { None },
+                    title: format!("项目约束 {n}"),
+                    kind: "决策".into(),
+                    summary: USER.into(),
+                    details: ASSISTANT.into(),
+                    evidence: USER.into(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        let t = 1000 + n as i64 * 2000;
+        append_rows(
+            &fixture.codex,
+            &[
+                json!({"timestamp":time(t),"type":"event_msg","payload":{"type":"task_started","turn_id":format!("project-{n}")}}),
+                json!({"timestamp":time(t+10),"type":"event_msg","payload":{"type":"user_message","message":USER}}),
+                json!({"timestamp":time(t+20),"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","server":"knowtrace","tool":"submit_memory","status":"completed","result":{"receipt":receipt}}}}),
+                json!({"timestamp":time(t+30),"type":"event_msg","payload":{"type":"task_complete","turn_id":format!("project-{n}"),"last_agent_message":ASSISTANT}}),
+            ],
+            false,
+        );
+        let cursor = pipeline
+            .cursors()
+            .unwrap()
+            .get(&fixture.codex)
+            .cloned()
+            .unwrap_or_default();
+        let mut batch = codex::read_rollout(&fixture.codex, &cursor, ENABLED).unwrap();
+        let originals = batch.turns.clone();
+        route_turns(&vault, &mut batch.turns, &fixture.config).unwrap();
+        pipeline
+            .ingest_folder(
+                false,
+                &fixture.codex,
+                &batch.cursor,
+                &batch.turns,
+                &originals,
+            )
+            .unwrap();
+        assert!(pipeline.materialize(&mut vault).unwrap());
+        if n == 0 {
+            folder = p.folder_id.clone();
+            target = Some(vault.search(folder.as_deref(), "").unwrap()[0].id.clone());
+        }
+        assert_eq!(vault.search(folder.as_deref(), "").unwrap().len(), 1);
+        assert_eq!(
+            vault.search(p.git_id.as_deref(), "").unwrap().len(),
+            usize::from(n > 0)
+        );
+    }
+    assert_eq!(
+        pipeline
+            .status(true, None, false, None)
+            .unwrap()
+            .assistant_turns,
+        3
+    );
+}
+
+#[test]
+fn project_scope_new_memories_follow_each_checkout_and_allow_one_explicit_target() {
+    use crate::{model_api::ArchiveOp, storage::ProjectInput};
+    let fixture = Fixture::new(&["codex"]);
+    let (mut vault, mut pipeline) = fixture.workspace();
+    fixture.append_codex_turn(1);
+    let batch = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
+    let mut projects = Vec::new();
+    for name in ["a", "b", "plain"] {
+        let path = fixture.directory.path().join(name);
+        fs::create_dir_all(&path).unwrap();
+        let git = name != "plain";
+        if git {
+            for args in [
+                vec!["init", "-q"],
+                vec![
+                    "remote",
+                    "add",
+                    "origin",
+                    "https://example.org/team/shared.git",
+                ],
+            ] {
+                assert!(crate::git::command()
+                    .current_dir(&path)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+        }
+        projects.push(
+            vault
+                .save_project(ProjectInput {
+                    root: path.display().to_string(),
+                    git,
+                    folder: true,
+                    default_basis: if name == "a" { "git" } else { "folder" }.into(),
+                })
+                .unwrap(),
+        );
+    }
+    let tasks: Vec<_> = projects
+        .iter()
+        .map(|p| {
+            let draft = serde_json::from_value(json!({"title":"登录"})).unwrap();
+            vault
+                .create_project_task(&p.id, draft, None)
+                .unwrap()
+                .task
+                .id
+        })
+        .collect();
+    for n in 0..5 {
+        if n == 4 {
+            projects[0] = vault
+                .save_project(ProjectInput {
+                    root: projects[0].root.clone(),
+                    git: true,
+                    folder: true,
+                    default_basis: "folder".into(),
+                })
+                .unwrap();
+        }
+        let p = &projects[if n < 3 { n } else { 0 }];
+        let mut turn = batch.turns[0].clone();
+        turn.cwd = p.root.clone();
+        turn.source_id = format!("project-scope-{n}");
+        turn.turn_id = n.to_string();
+        turn.user_text = USER.into();
+        turn.assistant_text = ASSISTANT.into();
+        let mut input = ExtractedMemory {
+            op: Some(ArchiveOp::Create),
+            title: format!("范围 {n}"),
+            kind: "决策".into(),
+            summary: USER.into(),
+            details: ASSISTANT.into(),
+            evidence: USER.into(),
+            ..Default::default()
+        };
+        if n == 3 {
+            input.repository_id = p.folder_id.clone();
+        }
+        turn.submission_receipt = Some(pipeline.submit_memory(&turn.cwd, &[input]).unwrap());
+        let original = turn.clone();
+        route_turns(&vault, std::slice::from_mut(&mut turn), &fixture.config).unwrap();
+        pipeline
+            .ingest_external(&[turn], Some(&[original]))
+            .unwrap();
+        assert!(pipeline.materialize(&mut vault).unwrap());
+    }
+    let stored = vault.projects().unwrap();
+    for (i, p) in projects.iter().enumerate() {
+        assert!(stored.contains(p));
+        assert_eq!(vault.project_tasks(&p.id, false).unwrap()[0].id, tasks[i]);
+    }
+    for (id, expected) in [
+        (&projects[0].git_id, vec!["范围 0"]),
+        (&projects[1].folder_id, vec!["范围 1"]),
+        (&projects[2].folder_id, vec!["范围 2"]),
+        (&projects[0].folder_id, vec!["范围 3", "范围 4"]),
+    ] {
+        let mut saved = vault
+            .search(id.as_deref(), "")
+            .unwrap()
+            .into_iter()
+            .map(|m| m.title)
+            .collect::<Vec<_>>();
+        saved.sort();
+        assert_eq!(saved, expected);
+    }
+    assert_eq!(
+        pipeline
+            .status(true, None, false, None)
+            .unwrap()
+            .assistant_turns,
+        5
+    );
 }

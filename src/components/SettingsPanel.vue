@@ -1,16 +1,17 @@
 <script setup lang="ts">
+import { projectEntries, projectName } from '../projects';
 import { displayPath } from '../paths';
 import { computed, reactive, ref, watch } from 'vue';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import {
-  Check, Clock3, Folder, FolderOpen, FolderPlus,
-  GitBranch, Pencil, Plus, RefreshCw, Trash2,
+  Check, Clock3, Folder, FolderOpen,
+  GitBranch, Pencil, Plus, RefreshCw,
 } from 'lucide-vue-next';
-import { chooseCodexDirectory, chooseHarnessDirectory, chooseProjectDirectory } from '../api';
+import { chooseCodexDirectory, chooseHarnessDirectory } from '../api';
 import { createServiceDraft, serviceInput } from '../model-services';
 import type {
   AppSettings, ArchiveStatus, ChatBackend, ArchiveSource, FolderRoot,
-  Repository, RepositoryMode, ServiceProvider, SettingsInput, Workspace,
+  Project, Repository, RepositoryMode, ServiceProvider, SettingsInput, Workspace,
 } from '../types';
 import AppUpdate from './AppUpdate.vue';
 import ApiKeyGuideDrawer from './ApiKeyGuideDrawer.vue';
@@ -35,6 +36,7 @@ const emit = defineEmits<{
   openWorkspace: [];
   refresh: [];
   addRepository: [];
+  editProject: [project: Project];
   repositoryMenu: [event: MouseEvent, repository: Repository];
   repositoryLinked: [repository: Repository];
   openArchive: [];
@@ -43,7 +45,7 @@ const emit = defineEmits<{
 
 const tab = ref('models');
 const fileCheckError = ref('');
-const folderError = ref('');
+
 const guideProvider = ref<ServiceProvider | null>(null);
 const tabs = [
   { key: 'general', label: '通用' },
@@ -100,7 +102,6 @@ function reset() {
   draft.antigravityCli = settings.antigravityCli ? { ...settings.antigravityCli } : { path: '', model: '' };
   draft.repositoryMode = settings.repositoryMode ?? 'git';
   draft.repositoryRoots = (settings.repositoryRoots ?? []).map(item => ({ id: item.id, path: item.path }));
-  folderError.value = '';
   initial.value = JSON.stringify(draft);
 }
 
@@ -127,57 +128,10 @@ function submit() {
   }, tab.value === 'mcp' ? 'archive' : tab.value === 'library' ? 'library' : 'models');
 }
 
-function folderName(path: string) {
-  const normalized = displayPath(path).replace(/[\\/]+$/, '');
-  return normalized.split(/[\\/]/).pop() || normalized || '未命名文件夹';
-}
-
-const projectRepositories = computed(() => {
-  const repositories = new Map(props.workspace.repositories.filter(repo => repo.remote || repo.root).map(repo => [repo.id, repo]));
-  for (const { id, path } of props.settings?.repositoryRoots ?? []) {
-    const repo = repositories.get(id);
-    repositories.set(id, repo ? { ...repo, root: path } : { id, name: folderName(path), root: path, remote: '', memoryCount: 0 });
-  }
-  return [...repositories.values()];
-});
-
-async function addFolderRoot() {
-  folderError.value = '';
-  try {
-    const selected = await chooseProjectDirectory();
-    if (!selected) return;
-    if (draft.repositoryRoots.some(item => item.path === selected)) {
-      folderError.value = '该目录已在项目文件夹列表中';
-      return;
-    }
-    draft.repositoryRoots.push({ id: '', path: selected });
-  } catch (error) {
-    folderError.value = String(error);
-  }
-}
-
-async function editFolderRoot(index: number) {
-  folderError.value = '';
-  try {
-    const selected = await chooseProjectDirectory();
-    if (!selected) return;
-    if (draft.repositoryRoots.some((item, i) => i !== index && item.path === selected)) {
-      folderError.value = '该目录已在项目文件夹列表中';
-      return;
-    }
-    draft.repositoryRoots[index] = {
-      id: draft.repositoryRoots[index].id,
-      path: selected,
-    };
-  } catch (error) {
-    folderError.value = String(error);
-  }
-}
-
-function removeFolderRoot(index: number) {
-  folderError.value = '';
-  draft.repositoryRoots.splice(index, 1);
-}
+const projectRepositories = computed(() => projectEntries(props.workspace));
+const unbound = computed(() => props.workspace.repositories.filter(repo =>
+  !props.workspace.projects?.some(project => project.gitId === repo.id || project.folderId === repo.id)
+));
 
 async function pickCodexDirectory() {
   directoryError.value = '';
@@ -281,91 +235,21 @@ defineExpose({ dirty, submit, reset, chooseTab });
     <section v-show="tab === 'library'" class="settings-content-grid" data-testid="library-settings">
       <div class="settings-main-panel">
         <header class="settings-section-title"><Folder :size="18" /><h2>记忆库与仓库</h2></header>
-        <section v-if="settings" class="repository-mode-section" aria-labelledby="repo-mode-heading">
-          <h3 id="repo-mode-heading" class="section-heading">仓库依据</h3>
-          <div class="repository-mode-cards" role="radiogroup" aria-labelledby="repo-mode-heading">
-            <button
-              type="button"
-              role="radio"
-              class="mode-card"
-              :class="{ selected: draft.repositoryMode === 'git' }"
-              :aria-checked="draft.repositoryMode === 'git'"
-              :disabled="saving || loading"
-              data-testid="repository-mode-git"
-              @click="draft.repositoryMode = 'git'"
-            >
-              <GitBranch :size="20" aria-hidden="true" />
-              <div>
-                <strong>Git</strong>
-                <p>按远程仓库 origin 规范化归组</p>
-              </div>
-              <span class="mode-radio-dot" aria-hidden="true"><Check v-if="draft.repositoryMode === 'git'" :size="12" /></span>
-            </button>
-            <button
-              type="button"
-              role="radio"
-              class="mode-card"
-              :class="{ selected: draft.repositoryMode === 'folder' }"
-              :aria-checked="draft.repositoryMode === 'folder'"
-              :disabled="saving || loading"
-              data-testid="repository-mode-folder"
-              @click="draft.repositoryMode = 'folder'"
-            >
-              <FolderOpen :size="20" aria-hidden="true" />
-              <div>
-                <strong>文件夹</strong>
-                <p>按配置的根目录与最具体祖先归组</p>
-              </div>
-              <span class="mode-radio-dot" aria-hidden="true"><Check v-if="draft.repositoryMode === 'folder'" :size="12" /></span>
-            </button>
-          </div>
-          <p class="mode-switch-note">切换仅影响后续归属，已有记忆保持原归属。</p>
-        </section>
-
-        <section v-if="settings && draft.repositoryMode === 'folder'" class="folder-roots-section" data-testid="folder-roots-section">
+        <section class="project-section" aria-label="项目管理">
           <div class="repository-heading">
-            <h2>项目文件夹</h2>
-            <button type="button" class="button" :disabled="loading || saving" data-testid="add-folder-root" @click="addFolderRoot">
-              <FolderPlus :size="15" />添加文件夹
+            <h3>项目</h3>
+            <button type="button" class="text-button" data-testid="connect-project" :disabled="loading || saving" @click="emit('addRepository')">
+              <Plus :size="15" />接入项目
             </button>
           </div>
-          <p v-if="folderError" class="inline-error" role="alert">{{ folderError }}</p>
-          <div v-if="draft.repositoryRoots.length" class="folder-roots-list">
-            <article
-              v-for="(root, index) in draft.repositoryRoots"
-              :key="root.id || `${index}-${root.path}`"
-              class="folder-root-row"
-              :data-testid="`folder-root-${index}`"
-            >
-              <Folder :size="17" aria-hidden="true" />
-              <div class="folder-root-meta">
-                <strong>{{ folderName(root.path) }}</strong>
-                <code :title="displayPath(root.path)">{{ displayPath(root.path) }}</code>
-              </div>
-              <span class="folder-sub-tag">包含子目录</span>
-              <div class="folder-root-actions">
-                <button
-                  type="button"
-                  class="text-button"
-                  :disabled="loading || saving"
-                  :data-testid="`edit-folder-root-${index}`"
-                  @click="editFolderRoot(index)"
-                ><Pencil :size="13" />编辑</button>
-                <button
-                  type="button"
-                  class="text-button danger-text"
-                  :disabled="loading || saving"
-                  :data-testid="`remove-folder-root-${index}`"
-                  @click="removeFolderRoot(index)"
-                ><Trash2 :size="13" />移除</button>
-              </div>
-            </article>
+          <div v-for="project in workspace.projects" :key="project.id" class="repository-setting" data-testid="registered-project">
+            <Folder :size="16" />
+            <div><h3>{{ projectName(project) }}</h3><p :title="project.root">{{ displayPath(project.root) }}</p>
+              <p>{{ project.gitId && project.folderId ? 'Git · 文件夹' : project.gitId ? 'Git' : '文件夹' }} · {{ project.defaultId ? '默认归档至' + (project.defaultId === project.gitId ? ' Git' : '文件夹') : '请选择默认仓库' }}</p>
+            </div>
+            <button type="button" class="button" @click="emit('editProject', project)"><Pencil :size="14"/>编辑</button>
           </div>
-          <p v-else class="settings-empty" data-testid="folder-roots-empty">
-            尚未选择项目根目录。添加后，子目录将自动匹配最具体的已配置根目录。
-          </p>
         </section>
-
         <div class="workspace-dir-block">
           <h3 class="section-heading">记忆库目录</h3>
           <p class="settings-path" data-testid="workspace-path">{{ displayPath(workspace.root) }}</p>
@@ -379,13 +263,8 @@ defineExpose({ dirty, submit, reset, chooseTab });
           </div>
         </div>
 
-        <div class="repository-heading">
-          <h3>{{ draft.repositoryMode === 'folder' ? '已有项目记忆' : 'Git 仓库' }}</h3>
-          <button type="button" class="text-button" :disabled="loading || saving" @click="emit('addRepository')">
-            <Plus :size="15" />接入仓库
-          </button>
-        </div>
-        <div v-for="repo in workspace.repositories" :key="repo.id" class="repository-setting" @contextmenu.prevent="emit('repositoryMenu', $event, repo)">
+        <div v-if="unbound.length" class="repository-heading"><h3>未关联项目的仓库</h3></div>
+        <div v-for="repo in unbound" :key="repo.id" class="repository-setting" @contextmenu.prevent="emit('repositoryMenu', $event, repo)">
           <Folder v-if="!repo.remote" :size="16" />
           <GitBranch v-else :size="16" />
           <div><h3>{{ repo.name }}</h3><p>{{ repo.remote || '文件夹归属' }}</p></div>
@@ -461,42 +340,8 @@ defineExpose({ dirty, submit, reset, chooseTab });
 .settings-save-placeholder { visibility: hidden; }
 .settings-save .draft-state { position: absolute; top: calc(100% + 6px); right: 0; margin: 0; line-height: 1.4; white-space: nowrap; }
 .section-heading { font-size: var(--font-size-section); font-weight: 600; margin-bottom: 14px; }
-.repository-mode-section { margin: 18px 0 24px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
-.repository-mode-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr)); gap: 12px; }
-.mode-card {
-  display: flex; align-items: flex-start; gap: 12px; padding: 16px; text-align: left;
-  border: 1px solid var(--line); border-radius: 14px; background: var(--bg);
-}
-.mode-card:hover:not(:disabled) { border-color: var(--accent-line); background: var(--soft); }
-.mode-card.selected { border-color: var(--accent); background: var(--soft); }
-.mode-card > svg { color: var(--muted); flex-shrink: 0; margin-top: 2px; }
-.mode-card.selected > svg { color: var(--accent-text); }
-.mode-card strong { display: block; font-size: 15px; font-weight: 600; margin-bottom: 4px; }
-.mode-card.selected strong { color: var(--accent-text); }
-.mode-card p { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
-.mode-radio-dot {
-  margin-left: auto; width: 20px; height: 20px; flex-shrink: 0; border-radius: 50%;
-  border: 1px solid var(--line); background: var(--bg); display: grid; place-items: center; color: #fff;
-}
-.mode-card.selected .mode-radio-dot { background: var(--accent); border-color: var(--accent); }
-.mode-switch-note { margin-top: 12px; font-size: 12px; color: var(--muted); }
-.folder-roots-section { margin-bottom: 26px; }
-.folder-roots-list { display: grid; }
-.folder-root-row {
-  display: flex; align-items: center; gap: 12px; padding: 14px 0;
-  border-bottom: 1px solid var(--line);
-}
-.folder-root-row > svg { color: var(--accent-text); flex-shrink: 0; }
-.folder-root-meta { min-width: 0; flex: 1; display: grid; gap: 3px; }
-.folder-root-meta strong { font-size: 14px; font-weight: 600; }
-.folder-root-meta code { font: 12px/1.5 Menlo, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
-.folder-sub-tag {
-  font-size: 11.5px; padding: 3px 9px; border-radius: 999px;
-  background: var(--side); border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
-}
-.folder-root-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.folder-root-actions .text-button { font-size: 12px; padding: 5px 8px; }
-.danger-text { color: var(--danger); }
+.project-section { margin: 18px 0 24px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.project-section .repository-setting > div { flex: 1; }
 .workspace-dir-block .settings-path { margin-top: 0; }
 .file-check-actions { gap: 8px; }
 .file-check-details { margin-top: 12px; color: var(--muted); font-size: var(--font-size-label); }
@@ -504,7 +349,4 @@ defineExpose({ dirty, submit, reset, chooseTab });
 .file-check-list { margin: 12px 0 0; padding: 0; list-style: none; color: var(--warning); font-size: var(--font-size-label); line-height: 1.65; overflow-wrap: anywhere; }
 .file-check-list li { padding: 8px 0; border-top: 1px solid var(--line); }
 .mcp-archive-start { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--font-size-label); }
-@media (max-width: 700px) {
-  .folder-root-row { flex-wrap: wrap; }
-}
 </style>

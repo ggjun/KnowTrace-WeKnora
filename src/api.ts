@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { Project, ProjectInput, ProjectTask, TaskDraft } from './types';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { CompactContext, FileChange, FileView, MemoryGraph, MemoryInput, MemoryRecord, MemoryScope, MemoryStateChange, MemorySummary, ReconcileCandidate, ReconcileSelection, Repository, RepositoryInput, Topic, TopicInput, TopicTask, Workspace } from './types';
 import type { AppSettings, CodexCliInfo, SettingsInput, ServiceInput, ConnectionTest, ArchiveStatus, RuleClient, RuleResult, RuleScope } from './types';
@@ -14,6 +15,22 @@ export function workspaceMigrate(path: string): Promise<Workspace> {
 
 export function workspaceRefresh(): Promise<Workspace> {
   return invoke('workspace_refresh');
+}
+
+export function saveProject(input: ProjectInput): Promise<Project> {
+  return invoke('project_save', { input });
+}
+
+export function projectTasks(projectId: string): Promise<ProjectTask[]> {
+  return invoke('project_tasks', { projectId });
+}
+
+export function saveProjectTask(projectId: string, taskId: string | null, input: TaskDraft): Promise<void> {
+  return invoke('save_project_task', { projectId, taskId, input });
+}
+
+export function acceptProjectTask(projectId: string, taskId: string): Promise<void> {
+  return invoke('accept_project_task', { projectId, taskId });
 }
 
 export function repositoryAdd(input: RepositoryInput): Promise<Repository> {

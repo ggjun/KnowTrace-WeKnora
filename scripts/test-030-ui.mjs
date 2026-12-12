@@ -175,8 +175,23 @@ const sampleTasks = [
 ];
 
 const configuredMcpTargets = new Set();
+const loginStages = ['需求确认', '登录接口', '登录页面', '联调测试'].map((name, i) => ({
+  id: 's' + i, name, share: [20, 30, 30, 20][i], weight: [20, 30, 30, 20][i],
+  progress: [100, 80, 60, 0][i], owner: ['DeepSeek', 'Codex', 'Gemini', null][i],
+}));
+const loginTask = {
+  id: 'login', title: '开发登录功能', status: 'running', progress: 62, stages: loginStages,
+  history: [1, 2, 1, 2, 0].map((i, n) => ({
+    seq: 5 - n, stageId: loginStages[i].id, stageName: loginStages[i].name,
+    agent: n === 2 ? 'DeepSeek' : loginStages[i].owner, progress: [80, 60, 40, 25, 100][n],
+    reportedAt: '2026-12-12T08:00:00Z', message: '上报 ' + n,
+  })),
+};
 
 async function handleInvoke(command, args) {
+  if (command === 'project_tasks') return args.projectId === 'a'
+    ? [loginTask, { ...loginTask, id: 'next', stages: [], history: [], status: 'pending', progress: 0 }]
+    : [];
   if (command === 'plugin:dialog|open') return nextChosenDir;
   if (command === 'api_models') return ['gpt-4o-mini', 'deepseek-v4.1-flash'];
   if (command === 'api_test') return { message: 'ok', latencyMs: 12, inputTokens: 10, outputTokens: 5, usageReported: true };
@@ -308,11 +323,49 @@ const { default: SettingsPanel } = await import('../src/components/SettingsPanel
 const { default: ModelService } = await import('../src/components/ModelService.vue');
 const { default: McpConnection } = await import('../src/components/McpConnection.vue');
 const { default: ArchivePanel } = await import('../src/components/ArchivePanel.vue');
+const { default: ProjectTasks } = await import('../src/components/ProjectTasks.vue');
 const { default: TopicWorkbench } = await import('../src/components/TopicWorkbench.vue');
 const { default: ProjectContextPanel } = await import('../src/components/ProjectContextPanel.vue');
 const { default: ReconciliationPage } = await import('../src/components/ReconciliationPage.vue');
 
 try {
+  {
+    const panel = mount(ProjectTasks, { projectId: 'a' });
+    await settle();
+    const reports = () => [...nodes(panel.root)].filter(item => item.props['data-testid'] === 'task-report');
+    const blocks = [...nodes(panel.root)].filter(item => item.props['data-stage-id']);
+    assert.equal(blocks.length, 4);
+    assert.deepEqual(blocks.map(item => item.children[0].props.style.width), ['100%', '80%', '60%', '0%']);
+    assert.equal(reports().length, 5);
+    assert.ok(!text(panel.root).includes('检索与向量索引'));
+    for (const [index, count] of [[1,1],[1,5],[1,1],[2,2],[0,1],[3,0],[3,5]]) {
+      clickNode(blocks[index]);
+      await nextTick();
+      assert.equal(reports().length, count);
+      assert.ok(text(panel.root).includes('62%'));
+      if (!count) assert.ok(text(panel.root).includes('联调测试尚未领取'));
+      if (count === 1 && index === 1) assert.ok(text(reports()[0]).includes('Codex'));
+      if (count === 5) assert.ok(text(reports()[2]).includes('DeepSeek'));
+      if (count === 1 && index === 0) assert.ok(text(reports()[0]).includes('需求确认'));
+    }
+    clickNode(byAriaLabel(panel.root, '收起进度详情'));
+    await nextTick();
+    assert.equal(reports().length, 0);
+    clickNode(blocks[1]);
+    await nextTick();
+    assert.equal(reports().length, 1);
+    assert.ok(text(reports()[0]).includes('Codex'));
+    clickNode(byAriaLabel(panel.root, '展开进度详情'));
+    await nextTick();
+    assert.equal(reports().length, 0);
+    assert.ok(text(panel.root).includes('全部阶段'));
+    panel.close();
+    const other = mount(ProjectTasks, { projectId: 'b' });
+    await settle();
+    assert.ok(text(other.root).includes('暂无项目任务'));
+    assert.ok(!text(other.root).includes('登录'));
+    other.close();
+  }
   // 1. SettingsPanel: AiHubMix + Key guide + Codex CLI + Folder mode editing keeping ID
   const saves = [];
   const baseSettings = {
@@ -332,7 +385,7 @@ try {
   };
   const sp = mount(SettingsPanel, {
     settings: baseSettings,
-    workspace: { root: '/vault', repositories: [{ id: 'folder-abc', name: 'AiMemory', remote: '', memoryCount: 3 }], warnings: [] },
+    workspace: { root: '/vault', projects: [{ id: 'project-abc', root: '/Volumes/Test/Project/AiMemory', gitId: 'git-abc', folderId: 'folder-abc', defaultId: 'folder-abc' }], repositories: [{ id: 'folder-abc', name: 'AiMemory', remote: '', memoryCount: 3 }], warnings: [] },
     saving: false,
     loading: false,
     onSave: input => saves.push(input),
@@ -465,13 +518,10 @@ try {
   assert.match(text(byId(sp.root, 'codex-cli-status')), /已登录/);
 
   clickNode(byId(sp.root, 'settings-tab-library')); await settle();
-  clickNode(byId(sp.root, 'repository-mode-folder')); await settle();
-  nextChosenDir = '/Volumes/Test/Project/AiMemoryRenamed';
-  clickNode(byId(sp.root, 'edit-folder-root-0')); await settle();
-  clickNode(byId(sp.root, 'save-settings')); await settle();
-  assert.equal(saves.at(-1).chatBackend, 'codexCli');
-  assert.equal(saves.at(-1).repositoryMode, 'folder');
-  assert.deepEqual(saves.at(-1).repositoryRoots, [{ id: 'folder-abc', path: '/Volumes/Test/Project/AiMemoryRenamed' }]);
+  assert.match(text(byId(sp.root, 'registered-project')), /Git · 文件夹/);
+  assert.match(text(byId(sp.root, 'registered-project')), /默认归档至文件夹/);
+  assert.match(text(byId(sp.root, 'connect-project')), /接入项目/);
+  assert.doesNotMatch(text(sp.root), /按远程仓库 origin 规范化归组/);
   sp.close();
 
   // An unavailable CLI must not imply that an API request happened.
@@ -743,7 +793,7 @@ try {
   assert.match(text(batch.root), /冲突主题 · 主题或来源已变更/);
   batch.close();
 
-  console.log('前端 UI 检查通过：MiniMax 站点、Codex、MiniMax Code、Gemini CLI 和 Antigravity CLI、模型悬浮层、MCP 预览与确认、批量整理、分项用量和主题上下文');
+  console.log('前端 UI 检查通过：项目任务时间线与筛选、MiniMax 站点、Codex、MiniMax Code、Gemini CLI 和 Antigravity CLI、模型悬浮层、MCP 预览与确认、批量整理、分项用量和主题上下文');
 } finally {
   for (const app of apps) app.unmount();
 }
