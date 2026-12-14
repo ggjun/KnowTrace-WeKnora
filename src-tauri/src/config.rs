@@ -488,6 +488,20 @@ impl SettingsStore {
         Ok(value)
     }
 
+    /// 根据 WeKnora 服务地址读取加密密钥。
+    pub(crate) fn weknora_key(&self, base_url: &str) -> Result<Option<String>, String> {
+        let account = format!("weknora:{base_url}");
+        match self.keys.stored(&account)? {
+            Some(row) => self.keys.decrypt(&account, row),
+            None => Ok(None),
+        }
+    }
+
+    /// 使用项目现有的本机加密存储保存 WeKnora 密钥。
+    pub(crate) fn save_weknora_key(&self, base_url: &str, key: &str) -> Result<(), String> {
+        self.keys.write(&format!("weknora:{base_url}"), Some(key))
+    }
+
     fn write_key(&self, kind: ServiceKind, key: Option<&str>) -> Result<(), String> {
         self.keys.write(kind.account(), key)
     }

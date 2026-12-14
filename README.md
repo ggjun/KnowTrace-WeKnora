@@ -1,5 +1,7 @@
 # 知迹 · KnowTrace
 
+本仓库基于上游 KnowTrace v0.3.2（提交 3ea212f216064c12d7cde3ec1a4c3cecd7db03f6）增加「会话入库」功能，支持将本机 Codex 会话整理成 Markdown，预览后推送到 WeKnora。部署、使用、升级和验收步骤见[本机部署与操作手册](./本机部署与操作手册.md)。
+
 **简体中文** · [English](README.en.md)
 
 知迹是一款 macOS 和 Windows 桌面应用，帮你找回代码背后的决定。它把 Codex、DeepSeek Harness、MiniMax Code、Gemini CLI 和 Antigravity 对话中的结论与逐字原文依据保存为本地 Markdown，按项目归档整理。换一个会话，编码助手也能通过模型上下文协议（MCP）查到这项决定，以及当时为什么这样做。

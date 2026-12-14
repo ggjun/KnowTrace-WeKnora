@@ -15,6 +15,7 @@ import MemoryEditor from './components/MemoryEditor.vue';
 import MemoryProvenance from './components/MemoryProvenance.vue';
 import MemoryUpdateLog from './components/MemoryUpdateLog.vue';
 import SettingsPanel from './components/SettingsPanel.vue';
+import WeKnoraPublish from './components/WeKnoraPublish.vue';
 import ArchiveUsagePage from './components/ArchiveUsagePage.vue';
 import ArchiveSidebarStatus from './components/ArchiveSidebarStatus.vue';
 import ReconciliationPage from './components/ReconciliationPage.vue';
@@ -36,7 +37,7 @@ import type { TransferApplyResult } from './transfer';
 import brandMark from '../src-tauri/icons/128x128.png';
 
 const workspace = ref<Workspace | null>(null);
-const view = ref<'workbench' | 'graph' | 'tasks' | 'editor' | 'settings' | 'archive' | 'access' | 'files' | 'reconcile'>('workbench');
+const view = ref<'workbench' | 'graph' | 'tasks' | 'editor' | 'settings' | 'archive' | 'access' | 'files' | 'reconcile' | 'publish'>('workbench');
 const workbenchMode = ref<'items' | 'topics' | 'context'>('items');
 const taskPanel = ref<InstanceType<typeof ProjectTasks>>();
 const topics = ref<Topic[]>([]);
@@ -176,7 +177,7 @@ const pageTitle = computed(() => {
   if (page === 'editor') return editingMemory.value ? '编辑记忆' : '新增记忆';
   if (page === 'workbench' && workbenchMode.value === 'topics') return '记忆工作台 / 主题';
   if (page === 'workbench' && workbenchMode.value === 'context') return '记忆工作台 / 项目上下文';
-  return { workbench: '记忆工作台', graph: '记忆星图', tasks: '项目任务', settings: '设置与接入', archive: '归档与用量', access: '记忆访问', files: '文件管理', reconcile: '记忆整理' }[page];
+  return { workbench: '记忆工作台', graph: '记忆星图', tasks: '项目任务', settings: '设置与接入', archive: '归档与用量', access: '记忆访问', files: '文件管理', reconcile: '记忆整理', publish: '会话入库' }[page];
 });
 const canUseNative = isTauri();
 
@@ -247,8 +248,11 @@ function changeTheme(next: ThemeConfig) {
   });
 }
 
-function showSettingsSection(section: 'settings') {
-  navigate(() => { view.value = section; });
+function showSettingsSection(section: 'settings', tab?: 'weknora') {
+  navigate(() => {
+    view.value = section;
+    if (tab) void nextTick(() => settingsPanel.value?.chooseTab(tab));
+  });
 }
 
 function openArchiveDestination(target: 'archive' | 'settings', tab: 'archive' | 'usage' = 'archive') {
@@ -1159,6 +1163,8 @@ onBeforeUnmount(() => {
           <ListTree :size="18" /><span>记忆访问</span></button>
         <button aria-label="归档与用量" :title="sidebarExpanded ? undefined : '归档与用量'" :class="{ active: view === 'archive' }" :aria-current="view === 'archive' ? 'page' : undefined" @click="navigate(() => { view = 'archive'; })" data-testid="archive-navigation">
           <Activity :size="18" /><span>归档与用量</span></button>
+        <button v-if="canUseNative" aria-label="会话入库" :title="sidebarExpanded ? undefined : '会话入库'" :class="{ active: view === 'publish' }" @click="navigate(() => { view = 'publish'; })">
+          <FileText :size="18" /><span>会话入库</span></button>
         <button aria-label="设置与接入" :title="sidebarExpanded ? undefined : '设置与接入'" :class="{ active: view === 'settings' }" :aria-current="view === 'settings' ? 'page' : undefined" @click="showSettingsSection('settings')">
           <Settings2 :size="18" /><span>设置与接入</span></button>
       </nav>
@@ -1232,7 +1238,7 @@ onBeforeUnmount(() => {
         <h1>在桌面端打开记忆工作台</h1>
         <code>pnpm desktop</code>
       </section>
-      <section v-else-if="!workspace && view !== 'archive' && view !== 'access'" class="launch-view">
+      <section v-else-if="!workspace && view !== 'archive' && view !== 'access' && view !== 'publish'" class="launch-view">
         <span class="welcome-mark">
           <BookOpen :size="34" />
         </span>
@@ -1493,6 +1499,7 @@ onBeforeUnmount(() => {
       <FileManagement v-else-if="view === 'files'" :key="fileFocus?.id ?? 'files'" :repositories="repositories" :memories="allMemories" :initial-file="fileFocus?.id ?? null" :initial-version="fileFocus?.version ?? null" @changed="filesChanged" @open-memory="id => { view = 'workbench'; graphReaderActive = false; void readMemory(id); }" />
       <MemoryAccessPage v-else-if="view === 'access'" :codex-directory="appSettings?.codexDirectory" />
       <ArchiveUsagePage v-else-if="view === 'archive'" v-model="archiveTab" :status="archive" :archive-sources="appSettings?.archiveSources" :memories="allMemories" :read-error="archiveReadError" :retrying="retryingArchive" @retry="retryArchive" @open-memory="id => navigate(() => { view = 'workbench'; selectMemory(id); })" @settings="openArchiveDestination('settings')" />
+      <WeKnoraPublish v-else-if="view === 'publish'" @settings="showSettingsSection('settings', 'weknora')" />
       <SettingsPanel v-else-if="view === 'settings' && workspace" ref="settingsPanel" :settings="appSettings" :workspace="workspace" :archive="archive" :saving="savingSettings" :loading="loading" :load-error="settingsLoadError" :refresh-error="operationError" :transferring="transferPanel?.busy" @save="saveAppSettings" @choose-workspace="selectDirectory" @open-workspace="openDirectory" @refresh="refreshWorkspace" @add-repository="navigate(() => openProject())" @edit-project="project => navigate(() => openProject(project))" @repository-menu="openRepositoryMenu" @repository-linked="refreshWorkspace" @open-archive="openArchiveDestination('archive')" @open-usage="openArchiveDestination('archive', 'usage')">
         <template #theme="{ back }">
           <p v-if="themeLoadError" class="inline-error" role="alert">{{ themeLoadError }}</p>

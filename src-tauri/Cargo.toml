@@ -32,7 +32,7 @@ uuid = { version = "1", features = ["v4"] }
 url = "2"
 keyring = "4.2"
 ring = "0.17"
-reqwest = { version = "0.13", features = ["json"] }
+reqwest = { version = "0.13", features = ["json", "multipart"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs", "io-util"] }
 rmcp = { version = "3.11", default-features = false, features = ["server", "transport-streamable-http-server"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

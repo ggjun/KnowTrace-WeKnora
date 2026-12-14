@@ -14,6 +14,7 @@ import type {
   Project, Repository, RepositoryMode, ServiceProvider, SettingsInput, Workspace,
 } from '../types';
 import AppUpdate from './AppUpdate.vue';
+import WeKnoraSettings from './WeKnoraSettings.vue';
 import ApiKeyGuideDrawer from './ApiKeyGuideDrawer.vue';
 import ModelService from './ModelService.vue';
 import McpConnection from './McpConnection.vue';
@@ -54,6 +55,7 @@ const tabs = [
   { key: 'mcp', label: 'MCP 接入' },
   { key: 'theme', label: '主题与外观' },
   { key: 'transfer', label: '导入与导出' },
+  { key: 'weknora', label: 'WeKnora' },
   { key: 'update', label: '应用更新' },
 ];
 
@@ -294,6 +296,7 @@ defineExpose({ dirty, submit, reset, chooseTab });
       </aside>
     </section>
 
+    <WeKnoraSettings v-if="tab === 'weknora'" />
     <div v-show="tab === 'update'" class="settings-update"><AppUpdate /></div>
     <div v-if="tab === 'theme'" class="settings-embedded"><slot name="theme" :back="() => chooseTab('models')" /></div>
     <div v-if="tab === 'transfer'" class="settings-embedded"><slot name="transfer" :back="() => chooseTab('models')" /></div>

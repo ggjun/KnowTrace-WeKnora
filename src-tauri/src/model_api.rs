@@ -521,18 +521,22 @@ pub async fn list_models(
     Ok(models)
 }
 
-async fn request_json(
+pub(crate) async fn request_json(
     service: &ServiceCredentials,
     suffix: &str,
     body: Option<Value>,
 ) -> Result<Value, String> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
-    let client = CLIENT
+    static LOCAL_CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+    // 本机模型不经系统代理，以便在启用代理的 Mac 上稳定连接 Ollama。
+    let local = url::Url::parse(&service.base_url).ok().is_some_and(|url| {
+        matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    });
+    let client = if local { &LOCAL_CLIENT } else { &CLIENT }
         .get_or_init(|| {
-            Client::builder()
-                .timeout(Duration::from_secs(90))
-                .build()
-                .map_err(|_| "无法创建 API 客户端".into())
+            let builder = Client::builder().timeout(Duration::from_secs(90));
+            let builder = if local { builder.no_proxy() } else { builder };
+            builder.build().map_err(|_| "无法创建 API 客户端".into())
         })
         .as_ref()
         .map_err(Clone::clone)?;

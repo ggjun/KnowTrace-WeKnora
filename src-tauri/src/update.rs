@@ -13,9 +13,9 @@ use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::io::AsyncWriteExt;
 
-const LATEST_RELEASE: &str = "https://api.github.com/repos/guo-straw/AiMemory/releases/latest";
-const RELEASE_ASSETS: &str = "https://api.github.com/repos/guo-straw/AiMemory/releases/assets";
-const RELEASES: &str = "https://github.com/guo-straw/AiMemory/releases/tag";
+const LATEST_RELEASE: &str = "https://api.github.com/repos/ggjun/KnowTrace-WeKnora/releases/latest";
+const RELEASE_ASSETS: &str = "https://api.github.com/repos/ggjun/KnowTrace-WeKnora/releases/assets";
+const RELEASES: &str = "https://github.com/ggjun/KnowTrace-WeKnora/releases/tag";
 
 #[derive(Deserialize)]
 struct Release {

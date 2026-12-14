@@ -101,7 +101,7 @@ async function openInstaller() {
 async function openRelease() {
   openError.value = '';
   try {
-    await openUrl(result.value?.releaseUrl ?? 'https://github.com/guo-straw/AiMemory/releases/latest');
+    await openUrl(result.value?.releaseUrl ?? 'https://github.com/ggjun/KnowTrace-WeKnora/releases/latest');
   } catch (cause) {
     openError.value = `无法打开发布页：${String(cause)}`;
   }
@@ -146,7 +146,7 @@ async function openRelease() {
     </div>
     <aside class="settings-side-panel glass-surface">
       <h2>发布来源</h2>
-      <code class="update-repository">guo-straw/AiMemory</code>
+      <code class="update-repository">ggjun/KnowTrace-WeKnora</code>
     </aside>
   </section>
 </template>

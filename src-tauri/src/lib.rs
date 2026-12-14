@@ -29,6 +29,7 @@ mod transfer_flow_tests;
 mod update;
 pub mod usage;
 mod workspace;
+mod weknora;
 
 use config::{ServiceInput, ServiceKind, SettingsStore, SettingsView, UpdateSettings};
 use pipeline::{ArchiveStatus, Pipeline};
@@ -1115,7 +1116,14 @@ pub fn run() {
             api_test,
             api_models,
             archive_status,
-            archive_retry
+            archive_retry,
+            weknora::weknora_settings,
+            weknora::weknora_bases,
+            weknora::weknora_save,
+            weknora::weknora_sessions,
+            weknora::weknora_generate,
+            weknora::weknora_push,
+            weknora::weknora_status
         ])
         .run(tauri::generate_context!())
         .expect("无法启动知迹 KnowTrace");
