@@ -42,6 +42,7 @@ const emit = defineEmits<{
   repositoryLinked: [repository: Repository];
   openArchive: [];
   openUsage: [];
+  weknoraSaved: [];
 }>();
 
 const tab = ref('models');
@@ -296,7 +297,7 @@ defineExpose({ dirty, submit, reset, chooseTab });
       </aside>
     </section>
 
-    <WeKnoraSettings v-if="tab === 'weknora'" />
+    <WeKnoraSettings v-if="tab === 'weknora'" @saved="emit('weknoraSaved')" />
     <div v-show="tab === 'update'" class="settings-update"><AppUpdate /></div>
     <div v-if="tab === 'theme'" class="settings-embedded"><slot name="theme" :back="() => chooseTab('models')" /></div>
     <div v-if="tab === 'transfer'" class="settings-embedded"><slot name="transfer" :back="() => chooseTab('models')" /></div>

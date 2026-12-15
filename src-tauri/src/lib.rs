@@ -218,6 +218,7 @@ async fn workspace_refresh(state: State<'_, AppState>) -> Result<Workspace, Stri
 #[tauri::command]
 async fn project_save(
     input: storage::ProjectInput,
+    name: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<storage::Project, String> {
     let _transition = state.workspace_transition.write().await;
@@ -229,11 +230,28 @@ async fn project_save(
         .clone();
     let mut current = state.vault.lock().map_err(|e| e.to_string())?;
     let vault = current.as_mut().ok_or("请先打开记忆库")?;
-    let project = vault.save_project(input)?;
+    let project = match name {
+        Some(name) => vault.save_named_project(input, Some(&name))?,
+        None => vault.save_project(input)?,
+    };
     if let Some(pipeline) = state.pipeline.lock().map_err(|e| e.to_string())?.as_mut() {
         archive::assign_waiting_projects(vault, pipeline, &config)?;
     }
     Ok(project)
+}
+
+#[tauri::command]
+async fn project_rename(
+    id: String,
+    name: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let _transition = state.workspace_transition.write().await;
+    let current = state.vault.lock().map_err(|e| e.to_string())?;
+    current
+        .as_ref()
+        .ok_or("请先打开记忆库")?
+        .rename_project(&id, &name)
 }
 
 #[tauri::command]
@@ -1079,6 +1097,7 @@ pub fn run() {
             workspace_refresh,
             repository_add,
             project_save,
+            project_rename,
             project_tasks,
             save_project_task,
             accept_project_task,
@@ -1120,8 +1139,20 @@ pub fn run() {
             weknora::weknora_settings,
             weknora::weknora_bases,
             weknora::weknora_save,
+            weknora::access::weknora_scope,
+            weknora::access::weknora_apply_scope,
+            weknora::access::weknora_discard_scope,
             weknora::weknora_sessions,
+            weknora::weknora_session,
             weknora::weknora_generate,
+            weknora::weknora_cancel,
+            weknora::actions::weknora_process,
+            weknora::actions::weknora_open_history,
+            weknora::actions::weknora_clear_failure,
+            weknora::weknora_history,
+            weknora::weknora_batch,
+            weknora::weknora_edit,
+            weknora::weknora_export,
             weknora::weknora_push,
             weknora::weknora_status
         ])

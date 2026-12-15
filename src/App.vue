@@ -2,12 +2,12 @@
 import { memberIds, projectEntries, projectName } from './projects';
 import type { Project, ProjectInput } from './types';
 import { displayPath } from './paths';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { Activity, ArrowLeft, ArrowRight, Bell, BookOpen, Check, ChevronRight, CircleAlert, Clock3, Database, FileText, FolderOpen, GitBranch, History, Link2, ListChecks, ListTree, Orbit, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2, X } from 'lucide-vue-next';
-import { archiveRetry, archiveStatus, changeMemoryFile, chooseAttachment, chooseWorkspace, memoryGraph, memoryChangeState, memoryRead, memorySave, memoryAdoptSuggestion, memorySearch, openAttachment, openMemoryFile, previewReconciliation, saveProject, chooseProjectDirectory, repositoryDelete, repositoryUpdate, settingsGet, settingsSave, topicDraftList, topicList, topicSave, topicTaskList, workspaceMigrate, workspaceOpen, workspaceRefresh } from './api';
+import { archiveRetry, archiveStatus, changeMemoryFile, chooseAttachment, chooseWorkspace, memoryGraph, memoryChangeState, memoryRead, memorySave, memoryAdoptSuggestion, memorySearch, openAttachment, openMemoryFile, previewReconciliation, renameProject, saveProject, chooseProjectDirectory, repositoryDelete, repositoryUpdate, settingsGet, settingsSave, topicDraftList, topicList, topicSave, topicTaskList, workspaceMigrate, workspaceOpen, workspaceRefresh } from './api';
 import type { AppSettings, ArchiveStatus, FileChange, MemoryGraph, MemoryInput, MemoryPriority, MemoryRecord, MemoryStateChange, MemorySummary, Repository, SettingsInput, Topic, TopicInput, TopicTask, Workspace } from './types';
 import { PRIORITY_LABELS } from './types';
 import MarkdownView from './components/MarkdownView.vue';
@@ -15,7 +15,9 @@ import MemoryEditor from './components/MemoryEditor.vue';
 import MemoryProvenance from './components/MemoryProvenance.vue';
 import MemoryUpdateLog from './components/MemoryUpdateLog.vue';
 import SettingsPanel from './components/SettingsPanel.vue';
-import WeKnoraPublish from './components/WeKnoraPublish.vue';
+const WeKnoraPublish = defineAsyncComponent(() => import('./components/WeKnoraPublish.vue'));
+import WorkspaceTabs from './components/WorkspaceTabs.vue';
+import { loadWeKnoraSettings, type PublishTab } from './weknora';
 import ArchiveUsagePage from './components/ArchiveUsagePage.vue';
 import ArchiveSidebarStatus from './components/ArchiveSidebarStatus.vue';
 import ReconciliationPage from './components/ReconciliationPage.vue';
@@ -34,7 +36,7 @@ import TransferPanel from './components/TransferPanel.vue';
 import { applyTheme, DEFAULT_THEME, themeGet, themeSave } from './theme';
 import type { ThemeConfig } from './theme';
 import type { TransferApplyResult } from './transfer';
-import brandMark from '../src-tauri/icons/128x128.png';
+
 
 const workspace = ref<Workspace | null>(null);
 const view = ref<'workbench' | 'graph' | 'tasks' | 'editor' | 'settings' | 'archive' | 'access' | 'files' | 'reconcile' | 'publish'>('workbench');
@@ -180,6 +182,28 @@ const pageTitle = computed(() => {
   return { workbench: '记忆工作台', graph: '记忆星图', tasks: '项目任务', settings: '设置与接入', archive: '归档与用量', access: '记忆访问', files: '文件管理', reconcile: '记忆整理', publish: '会话入库' }[page];
 });
 const canUseNative = isTauri();
+const publishTab = ref<PublishTab>('select');
+const publishing = ref<InstanceType<typeof WeKnoraPublish>>();
+const visitedPublish = ref(false);
+const weknoraReady = ref(false);
+const modelReady = computed(() => Boolean(appSettings.value?.chat?.baseUrl && appSettings.value.chat.model));
+
+// 复用工作台的未保存内容保护，切换顶部页面时保留对话勾选和当前资料。
+function openPublishTab(tab: PublishTab) {
+  navigate(() => {
+    visitedPublish.value = true;
+    publishTab.value = tab;
+    view.value = 'publish';
+  });
+}
+
+async function checkWeKnora() {
+  try {
+    weknoraReady.value = (await loadWeKnoraSettings()).hasApiKey;
+  } catch {
+    weknoraReady.value = false;
+  }
+}
 
 function notify(message: string) {
   notificationItems.value = [{ id: ++nextNotificationId, message, kind: 'success' }, ...notificationItems.value];
@@ -248,7 +272,7 @@ function changeTheme(next: ThemeConfig) {
   });
 }
 
-function showSettingsSection(section: 'settings', tab?: 'weknora') {
+function showSettingsSection(section: 'settings', tab?: 'weknora' | 'models') {
   navigate(() => {
     view.value = section;
     if (tab) void nextTick(() => settingsPanel.value?.chooseTab(tab));
@@ -831,10 +855,20 @@ async function pickDirectory(migrate: boolean) {
   }
 }
 
-function openProject(project?: Project) {
+const renaming = ref('');
+const menuProject = computed(() => projects.value.find(p => p.id === repositoryMenu.value?.repository.id));
+
+function editMenuProject(renameOnly: boolean) {
+  const project = menuProject.value;
+  closeRepositoryMenu();
+  if (project) navigate(() => openProject(project, renameOnly));
+}
+
+function openProject(project?: Project, renameOnly = false) {
+  renaming.value = renameOnly && project ? project.id : '';
   editingProject.value = !!project;
   projectForm.value = {
-    root: project?.root ?? '', git: project ? !!project.gitId : true, folder: !!project?.folderId,
+    name: project?.name ?? '', root: project?.root ?? '', git: project ? !!project.gitId : true, folder: !!project?.folderId,
     defaultBasis: !project?.defaultId ? '' : project.defaultId === project.gitId ? 'git' : 'folder',
   };
   repositoryError.value = '';
@@ -854,9 +888,7 @@ async function pickProject() {
 }
 
 function openEntry(event: MouseEvent | KeyboardEvent, entry: Repository) {
-  const project = projects.value.find(p => p.id === entry.id);
-  if (project) navigate(() => openProject(project));
-  else openRepositoryMenu(event, entry);
+  void openRepositoryMenu(event, entry);
 }
 
 function selectProject(id: string | null) {
@@ -873,6 +905,15 @@ async function addRepository() {
   addingRepository.value = true;
   repositoryError.value = '';
   try {
+    if (renaming.value) {
+      const id = renaming.value;
+      const name = projectForm.value.name?.trim() ?? '';
+      await renameProject(id, name);
+      if (workspace.value) workspace.value = { ...workspace.value, projects: projects.value.map(p => p.id === id ? { ...p, name } : p) };
+      repositoryDialog.value = false;
+      notify(name ? '项目已重命名' : '已恢复目录名');
+      return;
+    }
     const project = await saveProject(projectForm.value);
     workspace.value = await workspaceRefresh();
     activeProjectId.value = project.id;
@@ -902,7 +943,7 @@ async function openRepositoryMenu(event: MouseEvent | KeyboardEvent, repository:
   if (menu && repositoryMenu.value) {
     repositoryMenu.value.x = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8));
     repositoryMenu.value.y = Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8));
-    menu.querySelector<HTMLButtonElement>('button')?.focus();
+    menu.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
   }
 }
 
@@ -912,6 +953,7 @@ function moveRepositoryMenuFocus(event: KeyboardEvent) {
   buttons[(current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
 }
 
+// 右键聚焦项目时浏览器会自动滚动列表，菜单仅在用户主动滚动时关闭。
 function closeRepositoryMenu() {
   repositoryMenu.value = null;
 }
@@ -1089,10 +1131,16 @@ onMounted(async () => {
   document.addEventListener('pointerdown', closeRepositoryMenu);
   document.addEventListener('pointerdown', closeNotificationsOutside);
   window.addEventListener('resize', closeRepositoryMenu);
-  document.addEventListener('scroll', closeRepositoryMenu, true);
+  document.addEventListener('wheel', closeRepositoryMenu, true);
   if (canUseNative) {
+    void checkWeKnora();
     unlistenClose = await getCurrentWindow().onCloseRequested(event => {
       if (discardOnClose) return;
+      if (publishing.value?.working) {
+        event.preventDefault();
+        publishing.value.showCloseNotice();
+        return;
+      }
       const dirty = view.value === 'editor' && editor.value?.dirty || view.value === 'settings' && settingsPanel.value?.dirty;
       if (!dirty && !saving.value && !savingSettings.value && !savingTheme.value && !savingRepository.value && !changingWorkspace.value && !transferPanel.value?.busy && !appSettings.value?.runInBackground) return;
       event.preventDefault();
@@ -1126,23 +1174,28 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', closeRepositoryMenu);
   document.removeEventListener('pointerdown', closeNotificationsOutside);
   window.removeEventListener('resize', closeRepositoryMenu);
-  document.removeEventListener('scroll', closeRepositoryMenu, true);
+  document.removeEventListener('wheel', closeRepositoryMenu, true);
   stopSmoothWheelScroll?.();
   unlistenClose?.();
 });
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'sidebar-collapsed': !sidebarExpanded }">
+  <div class="knowtrace-frame">
+    <WorkspaceTabs v-if="canUseNative" :active="view === 'publish' ? publishTab : 'home'"
+      :inert="modalOpen" :model-ready="modelReady" :weknora-ready="weknoraReady"
+      @home="showProjectView('workbench')" @publish="openPublishTab"
+      @settings="tab => showSettingsSection('settings', tab)" />
+    <WeKnoraPublish v-if="visitedPublish" v-show="view === 'publish'" ref="publishing"
+      v-model:tab="publishTab" :active="view === 'publish'" :model-ready="modelReady"
+      @settings="tab => showSettingsSection('settings', tab)" />
+  <div v-show="view !== 'publish'" class="app-shell" :class="{ 'sidebar-collapsed': !sidebarExpanded }">
     <Transition name="scrim">
       <button v-if="sidebarOpen" class="sidebar-scrim" aria-label="收起导航" :inert="modalOpen" @click="dismissSidebar" />
     </Transition>
     <aside id="workspace-sidebar" class="sidebar glass-surface" :inert="modalOpen">
       <div class="brand">
-        <span class="brand-mark">
-          <img :src="brandMark" width="33" height="33" alt="" />
-        </span>
-        <div class="brand-name"><strong>知迹</strong><span>KnowTrace</span></div>
+        <BookOpen :size="18" aria-hidden="true" /><div class="brand-name"><strong>个人空间</strong></div>
         <button v-if="sidebarOpen" ref="sidebarDismiss" class="icon-button sidebar-dismiss" aria-label="收起侧栏" @click="dismissSidebar">
           <PanelLeft :size="17" />
         </button>
@@ -1163,8 +1216,6 @@ onBeforeUnmount(() => {
           <ListTree :size="18" /><span>记忆访问</span></button>
         <button aria-label="归档与用量" :title="sidebarExpanded ? undefined : '归档与用量'" :class="{ active: view === 'archive' }" :aria-current="view === 'archive' ? 'page' : undefined" @click="navigate(() => { view = 'archive'; })" data-testid="archive-navigation">
           <Activity :size="18" /><span>归档与用量</span></button>
-        <button v-if="canUseNative" aria-label="会话入库" :title="sidebarExpanded ? undefined : '会话入库'" :class="{ active: view === 'publish' }" @click="navigate(() => { view = 'publish'; })">
-          <FileText :size="18" /><span>会话入库</span></button>
         <button aria-label="设置与接入" :title="sidebarExpanded ? undefined : '设置与接入'" :class="{ active: view === 'settings' }" :aria-current="view === 'settings' ? 'page' : undefined" @click="showSettingsSection('settings')">
           <Settings2 :size="18" /><span>设置与接入</span></button>
       </nav>
@@ -1499,8 +1550,7 @@ onBeforeUnmount(() => {
       <FileManagement v-else-if="view === 'files'" :key="fileFocus?.id ?? 'files'" :repositories="repositories" :memories="allMemories" :initial-file="fileFocus?.id ?? null" :initial-version="fileFocus?.version ?? null" @changed="filesChanged" @open-memory="id => { view = 'workbench'; graphReaderActive = false; void readMemory(id); }" />
       <MemoryAccessPage v-else-if="view === 'access'" :codex-directory="appSettings?.codexDirectory" />
       <ArchiveUsagePage v-else-if="view === 'archive'" v-model="archiveTab" :status="archive" :archive-sources="appSettings?.archiveSources" :memories="allMemories" :read-error="archiveReadError" :retrying="retryingArchive" @retry="retryArchive" @open-memory="id => navigate(() => { view = 'workbench'; selectMemory(id); })" @settings="openArchiveDestination('settings')" />
-      <WeKnoraPublish v-else-if="view === 'publish'" @settings="showSettingsSection('settings', 'weknora')" />
-      <SettingsPanel v-else-if="view === 'settings' && workspace" ref="settingsPanel" :settings="appSettings" :workspace="workspace" :archive="archive" :saving="savingSettings" :loading="loading" :load-error="settingsLoadError" :refresh-error="operationError" :transferring="transferPanel?.busy" @save="saveAppSettings" @choose-workspace="selectDirectory" @open-workspace="openDirectory" @refresh="refreshWorkspace" @add-repository="navigate(() => openProject())" @edit-project="project => navigate(() => openProject(project))" @repository-menu="openRepositoryMenu" @repository-linked="refreshWorkspace" @open-archive="openArchiveDestination('archive')" @open-usage="openArchiveDestination('archive', 'usage')">
+      <SettingsPanel v-else-if="view === 'settings' && workspace" ref="settingsPanel" @weknora-saved="checkWeKnora" :settings="appSettings" :workspace="workspace" :archive="archive" :saving="savingSettings" :loading="loading" :load-error="settingsLoadError" :refresh-error="operationError" :transferring="transferPanel?.busy" @save="saveAppSettings" @choose-workspace="selectDirectory" @open-workspace="openDirectory" @refresh="refreshWorkspace" @add-repository="navigate(() => openProject())" @edit-project="project => navigate(() => openProject(project))" @repository-menu="openRepositoryMenu" @repository-linked="refreshWorkspace" @open-archive="openArchiveDestination('archive')" @open-usage="openArchiveDestination('archive', 'usage')">
         <template #theme="{ back }">
           <p v-if="themeLoadError" class="inline-error" role="alert">{{ themeLoadError }}</p>
           <ThemePanel embedded :theme="theme" :saving="savingTheme" @change="changeTheme" @back="back" />
@@ -1520,8 +1570,14 @@ onBeforeUnmount(() => {
     <MemoryUpdateLog v-if="updateLogOpen && selectedMemory" :memory="selectedMemory" @close="updateLogOpen = false" />
     <Transition name="popover">
       <div v-if="repositoryMenu" ref="repositoryMenuElement" class="repository-menu glass-raised" role="menu" aria-label="仓库操作" :style="{ left: `${repositoryMenu.x}px`, top: `${repositoryMenu.y}px` }" @pointerdown.stop @contextmenu.prevent @keydown.down.prevent="moveRepositoryMenuFocus" @keydown.up.prevent="moveRepositoryMenuFocus">
+        <template v-if="menuProject">
+          <button role="menuitem" @click="editMenuProject(true)"><SquarePen :size="15" />重命名</button>
+          <button role="menuitem" @click="editMenuProject(false)"><Settings2 :size="15" />项目设置</button>
+        </template>
+        <template v-else>
         <button role="menuitem" @click="startRepositoryAction('edit')"><SquarePen :size="15" />编辑</button>
         <button role="menuitem" class="danger-text" @click="startRepositoryAction('delete')"><Trash2 :size="15" />删除仓库</button>
+        </template>
       </div>
     </Transition>
     <Transition name="overlay" @enter="focusModal">
@@ -1554,9 +1610,15 @@ onBeforeUnmount(() => {
       <div v-if="repositoryDialog" class="modal-backdrop">
         <form class="modal glass-raised" role="dialog" aria-modal="true" aria-labelledby="repository-title" @submit.prevent="addRepository">
           <div class="modal-heading">
-            <h2 id="repository-title">{{ editingProject ? '项目设置' : '接入项目' }}</h2>
+            <h2 id="repository-title">{{ renaming ? '重命名项目' : editingProject ? '项目设置' : '接入项目' }}</h2>
             <button type="button" class="icon-button" aria-label="关闭接入项目" :disabled="addingRepository" @click="repositoryDialog = false"><X :size="18" /></button>
           </div>
+          <label class="field">项目名称
+            <input v-model="projectForm.name" data-testid="project-name" maxlength="80" :data-initial-focus="editingProject || undefined"
+              :disabled="addingRepository" :placeholder="projectForm.root ? displayPath(projectForm.root).split(/[\\/]/).pop() : '选填，留空使用目录名'">
+            <small v-if="editingProject">留空恢复目录名。修改名称不会移动项目或改变归档位置。</small>
+          </label>
+          <template v-if="!renaming">
           <div class="field">项目目录
             <button type="button" class="button project-path" :disabled="editingProject" data-initial-focus data-testid="project-directory" @click="pickProject">
               <FolderOpen :size="16" />{{ projectForm.root ? displayPath(projectForm.root) : '选择项目目录' }}
@@ -1570,13 +1632,15 @@ onBeforeUnmount(() => {
             <label><input v-model="projectForm.defaultBasis" type="radio" name="write" value="git" />Git 仓库</label>
             <label><input v-model="projectForm.defaultBasis" type="radio" name="write" value="folder" />文件夹仓库</label>
           </fieldset>
+          </template>
           <p v-if="repositoryError" class="inline-error" role="alert">{{ repositoryError }}</p>
           <footer>
             <button type="button" class="button" :disabled="addingRepository" @click="repositoryDialog = false">取消</button>
-            <button class="button primary" data-testid="project-save" :disabled="addingRepository || !projectForm.root || !(projectForm.git || projectForm.folder) || (projectForm.git && projectForm.folder && !projectForm.defaultBasis)">{{ addingRepository ? '正在保存…' : '保存项目' }}</button>
+            <button class="button primary" data-testid="project-save" :disabled="addingRepository || (!renaming && (!projectForm.root || !(projectForm.git || projectForm.folder) || (projectForm.git && projectForm.folder && !projectForm.defaultBasis)))">{{ addingRepository ? '正在保存…' : renaming ? '保存名称' : '保存项目' }}</button>
           </footer>
         </form>
       </div>
     </Transition>
+  </div>
   </div>
 </template>

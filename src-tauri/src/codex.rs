@@ -192,7 +192,7 @@ pub fn snapshot_rollout(path: &Path) -> Result<RolloutCursor, String> {
     }
     if let Some(start) = active_turn_start(&mut file, end)? {
         cursor.offset = start;
-        cursor = read_range(path, &mut file, &cursor, end, None)?.cursor;
+        cursor = read_range(path, &mut file, &cursor, end, ReadMode::Snapshot)?.cursor;
     }
     cursor.offset = end;
     Ok(cursor)
@@ -238,7 +238,28 @@ pub fn read_rollout(
             session.surface = Some(CodexSurface::from_metadata(&event["payload"]));
         }
     }
-    read_range(path, &mut file, &cursor, length, Some(enabled_at))
+    read_range(path, &mut file, &cursor, length, ReadMode::Archive(enabled_at))
+}
+
+#[derive(Clone, Copy)]
+enum ReadMode {
+    Snapshot,
+    Archive(DateTime<Utc>),
+    Conversation,
+}
+
+/// 会话整理只使用已完成的问答，跳过代码仓库、工具输出和归档回执的收集。
+pub(crate) fn read_conversation(path: &Path) -> Result<Vec<CodexTurn>, String> {
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let end = file.metadata().map_err(|error| error.to_string())?.len();
+    let batch = read_range(
+        path,
+        &mut file,
+        &RolloutCursor::default(),
+        end,
+        ReadMode::Conversation,
+    )?;
+    Ok(batch.turns)
 }
 
 fn read_range(
@@ -246,7 +267,7 @@ fn read_range(
     file: &mut File,
     previous: &RolloutCursor,
     end: u64,
-    enabled_at: Option<DateTime<Utc>>,
+    mode: ReadMode,
 ) -> Result<RolloutBatch, String> {
     let mut batch = RolloutBatch {
         cursor: previous.clone(),
@@ -287,7 +308,7 @@ fn read_range(
                 batch.ended_claims.extend(active.claim_receipts.iter().cloned());
             }
         }
-        if let Some(turn) = process_event(&mut batch.cursor, &event, path, enabled_at) {
+        if let Some(turn) = process_event(&mut batch.cursor, &event, path, mode) {
             batch.turns.push(turn);
         }
         if batch
@@ -307,7 +328,7 @@ fn process_event(
     cursor: &mut RolloutCursor,
     event: &Value,
     path: &Path,
-    enabled_at: Option<DateTime<Utc>>,
+    mode: ReadMode,
 ) -> Option<CodexTurn> {
     let payload = &event["payload"];
     let event_type = event["type"].as_str()?;
@@ -355,7 +376,7 @@ fn process_event(
                     active.user_event_text = payload["message"].as_str().map(str::to_string);
                 }
             }
-            "item_completed" => {
+            "item_completed" if !matches!(mode, ReadMode::Conversation) => {
                 let item = &payload["item"];
                 if item["type"] == "McpToolCall" && matches!(item["server"].as_str(), Some("knowtrace" | "aimemory")) && item["tool"] == "claim_memory_task" && item["status"] == "completed" {
                     if let Some(active) = cursor.active.as_mut() { active.claim_receipts.extend(claim_receipts(&item["result"])); }
@@ -378,8 +399,10 @@ fn process_event(
                 }
                 let mut active = cursor.active.take()?;
                 let completed = event_time(event)?;
-                if enabled_at.is_none_or(|start| completed < start) {
-                    return None;
+                match mode {
+                    ReadMode::Snapshot => return None,
+                    ReadMode::Archive(start) if completed < start => return None,
+                    _ => {}
                 }
                 let user_text = if active.user_messages.is_empty() {
                     active.user_event_text.unwrap_or_default()
@@ -395,19 +418,22 @@ fn process_event(
                 if user_text.trim().is_empty() || assistant_text.trim().is_empty() {
                     return None;
                 }
-                let remote = git_remote(&active.cwd).or_else(|| {
-                    (active.cwd == session.cwd)
-                        .then(|| session.remote.clone())
-                        .flatten()
-                });
-                crate::code_context::collect_paths(&user_text, &active.cwd, &mut active.code_paths);
-                crate::code_context::collect_paths(
-                    &assistant_text,
-                    &active.cwd,
-                    &mut active.code_paths,
-                );
-                let code_repositories =
-                    crate::code_context::resolve_repositories(&active.code_paths);
+                let (remote, code_repositories) = if matches!(mode, ReadMode::Conversation) {
+                    (None, Vec::new())
+                } else {
+                    let remote = git_remote(&active.cwd).or_else(|| {
+                        (active.cwd == session.cwd)
+                            .then(|| session.remote.clone())
+                            .flatten()
+                    });
+                    crate::code_context::collect_paths(&user_text, &active.cwd, &mut active.code_paths);
+                    crate::code_context::collect_paths(
+                        &assistant_text,
+                        &active.cwd,
+                        &mut active.code_paths,
+                    );
+                    (remote, crate::code_context::resolve_repositories(&active.code_paths))
+                };
                 let repository_name = remote
                     .as_deref()
                     .and_then(|remote| remote.trim_end_matches('/').rsplit(['/', ':']).next())
@@ -448,6 +474,8 @@ fn process_event(
                 }
             }
         }
+    } else if matches!(mode, ReadMode::Conversation) && payload["type"] != "message" {
+        return None;
     } else if event_type == "response_item" && matches!(payload["type"].as_str(), Some("custom_tool_call_output" | "function_call_output")) {
         let active = cursor.active.as_mut()?;
         if let Some(call_id) = payload["call_id"].as_str() {

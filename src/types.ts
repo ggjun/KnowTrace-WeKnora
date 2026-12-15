@@ -15,6 +15,7 @@ export interface Workspace {
 }
 
 export interface Project {
+  name?: string;
   id: string;
   root: string;
   gitId: string | null;
@@ -23,6 +24,7 @@ export interface Project {
 }
 
 export interface ProjectInput {
+  name?: string;
   root: string;
   git: boolean;
   folder: boolean;

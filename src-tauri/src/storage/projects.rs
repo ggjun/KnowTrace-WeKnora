@@ -5,6 +5,8 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
+    #[serde(default)]
+    pub name: String,
     pub id: String,
     pub root: String,
     pub git_id: Option<String>,
@@ -29,7 +31,31 @@ pub(super) fn initialize(db: &Connection) -> Result<(), String> {
         );
         CREATE TABLE IF NOT EXISTS project_migrations (version INTEGER PRIMARY KEY);",
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    // 兼容旧库。显示名称与用于匹配会话的目录、仓库标识独立。
+    let named: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='name')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !named {
+        db.execute(
+            "ALTER TABLE projects ADD COLUMN name TEXT NOT NULL DEFAULT ''",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn display_name(name: &str) -> Result<&str, String> {
+    let value = name.trim();
+    if value.chars().count() > 80 || value.chars().any(char::is_control) {
+        return Err("项目名称请使用不超过 80 个字符的单行文字".into());
+    }
+    Ok(value)
 }
 
 impl Project {
@@ -98,7 +124,7 @@ impl Vault {
     pub fn projects(&self) -> Result<Vec<Project>, String> {
         let mut stmt = self
             .db
-            .prepare("SELECT id,root,git_id,folder_id,default_id FROM projects ORDER BY root")
+            .prepare("SELECT id,root,git_id,folder_id,default_id,name FROM projects ORDER BY root")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| {
@@ -108,6 +134,7 @@ impl Vault {
                     git_id: row.get(2)?,
                     folder_id: row.get(3)?,
                     default_id: row.get(4)?,
+                    name: row.get(5)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -168,7 +195,32 @@ impl Vault {
         Ok(repo)
     }
 
+    /// 重命名无需重新连接仓库，目录暂时离线时也可以修改。
+    pub fn rename_project(&self, id: &str, name: &str) -> Result<(), String> {
+        let changed = self
+            .db
+            .execute(
+                "UPDATE projects SET name=?1 WHERE id=?2",
+                params![display_name(name)?, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err("项目不存在，请刷新后重试".into());
+        }
+        Ok(())
+    }
+
     pub fn save_project(&mut self, input: ProjectInput) -> Result<Project, String> {
+        self.save_named_project(input, None)
+    }
+
+    /// 未传名称时保留已有名称，显式传空字符串则恢复目录名。
+    pub fn save_named_project(
+        &mut self,
+        input: ProjectInput,
+        name: Option<&str>,
+    ) -> Result<Project, String> {
+        let name = name.map(display_name).transpose()?;
         let path = Path::new(&input.root)
             .canonicalize()
             .map_err(|e| format!("无法访问项目目录：{e}"))?;
@@ -212,12 +264,13 @@ impl Vault {
             None
         };
         let default = if basis == "git" { &git_id } else { &folder_id };
-        let id = self.db.query_row(
-            "INSERT INTO projects(id,root,git_id,folder_id,default_id) VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT(root) DO UPDATE SET git_id=excluded.git_id,folder_id=excluded.folder_id,default_id=excluded.default_id RETURNING id",
-            params![Uuid::new_v4().to_string(),root,git_id,folder_id,default], |row|row.get(0)
+        let (id,name) = self.db.query_row(
+            "INSERT INTO projects(id,root,git_id,folder_id,default_id,name) VALUES(?1,?2,?3,?4,?5,COALESCE(?6,''))
+             ON CONFLICT(root) DO UPDATE SET git_id=excluded.git_id,folder_id=excluded.folder_id,default_id=excluded.default_id,name=COALESCE(?6,projects.name) RETURNING id,name",
+            params![Uuid::new_v4().to_string(),root,git_id,folder_id,default,name], |row|Ok((row.get(0)?,row.get(1)?))
         ).map_err(|e|e.to_string())?;
         Ok(Project {
+            name,
             id,
             root,
             default_id: default.clone(),
@@ -249,6 +302,33 @@ mod tests {
             default_basis: basis.into(),
         }
     }
+    #[test]
+    fn name_persists_without_changing_project_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("项目");
+        fs::create_dir(&root).unwrap();
+        let path = dir.path().join("vault");
+        let mut vault = Vault::open(&path).unwrap();
+        let saved = vault
+            .save_named_project(input(&root, false, true, ""), Some("  新名称 "))
+            .unwrap();
+        assert_eq!(saved.name, "新名称");
+        assert_eq!(
+            vault.save_project(input(&root, false, true, "")).unwrap(),
+            saved
+        );
+        fs::remove_dir(&root).unwrap();
+        vault.rename_project(&saved.id, "改名").unwrap();
+        assert!(vault.rename_project(&saved.id, &"甲".repeat(81)).is_err());
+        drop(vault);
+        let vault = Vault::open(&path).unwrap();
+        let renamed = vault.projects().unwrap().pop().unwrap();
+        assert_eq!(renamed.name, "改名");
+        assert_eq!(renamed.default_id, saved.default_id);
+        vault.rename_project(&saved.id, "").unwrap();
+        assert_eq!(vault.projects().unwrap()[0].name, "");
+    }
+
     #[test]
     fn projects_are_scoped_by_root_not_by_origin() {
         let dir = tempfile::tempdir().unwrap();

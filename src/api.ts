@@ -18,7 +18,11 @@ export function workspaceRefresh(): Promise<Workspace> {
 }
 
 export function saveProject(input: ProjectInput): Promise<Project> {
-  return invoke('project_save', { input });
+  return invoke('project_save', { input, name: input.name ?? null });
+}
+
+export function renameProject(id: string, name: string): Promise<void> {
+  return invoke('project_rename', { id, name });
 }
 
 export function projectTasks(projectId: string): Promise<ProjectTask[]> {

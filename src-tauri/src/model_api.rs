@@ -212,7 +212,8 @@ pub(crate) fn parse_extraction(
 
 pub(crate) fn unfenced_json(content: &str) -> &str {
     let content = content.trim();
-    content.strip_prefix("```json")
+    content
+        .strip_prefix("```json")
         .or_else(|| content.strip_prefix("```"))
         .and_then(|body| body.strip_suffix("```"))
         .unwrap_or(content)
@@ -443,10 +444,21 @@ pub async fn test_connection(
     })
 }
 
-async fn post_json(
+/// 归档和手动整理共用聊天模型的请求参数适配。
+pub(crate) async fn post_json(
+    service: &ServiceCredentials,
+    suffix: &str,
+    body: Value,
+) -> Result<Value, String> {
+    post_json_with_timeout(service, suffix, body, Duration::from_secs(90)).await
+}
+
+/// 批量整理需要更长的推理时间，单次覆盖超时，不改变归档和连接测试的行为。
+pub(crate) async fn post_json_with_timeout(
     service: &ServiceCredentials,
     suffix: &str,
     mut body: Value,
+    timeout: Duration,
 ) -> Result<Value, String> {
     let mini_max_chat = suffix == "chat/completions" && is_minimax_endpoint(&service.base_url);
     if suffix == "chat/completions" && is_deepseek_endpoint(&service.base_url) {
@@ -462,7 +474,7 @@ async fn post_json(
         body["reasoning_split"] = json!(true);
         body["reasoning_effort"] = json!("low");
     }
-    let mut response = request_json(service, suffix, Some(body)).await?;
+    let mut response = request_with_timeout(service, suffix, Some(body), timeout).await?;
     if mini_max_chat {
         if let Some(Value::String(content)) = response.pointer_mut("/choices/0/message/content") {
             *content = unfenced_json(content).to_owned();
@@ -479,7 +491,10 @@ fn is_deepseek_endpoint(base_url: &str) -> bool {
 
 fn is_minimax_endpoint(base_url: &str) -> bool {
     url::Url::parse(base_url).ok().is_some_and(|url| {
-        matches!(url.host_str(), Some("api.minimax.cn" | "api.minimax.io" | "api.minimaxi.com"))
+        matches!(
+            url.host_str(),
+            Some("api.minimax.cn" | "api.minimax.io" | "api.minimaxi.com")
+        )
     })
 }
 
@@ -526,12 +541,21 @@ pub(crate) async fn request_json(
     suffix: &str,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    request_with_timeout(service, suffix, body, Duration::from_secs(90)).await
+}
+
+async fn request_with_timeout(
+    service: &ServiceCredentials,
+    suffix: &str,
+    body: Option<Value>,
+    timeout: Duration,
+) -> Result<Value, String> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     static LOCAL_CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     // 本机模型不经系统代理，以便在启用代理的 Mac 上稳定连接 Ollama。
-    let local = url::Url::parse(&service.base_url).ok().is_some_and(|url| {
-        matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
-    });
+    let local = url::Url::parse(&service.base_url)
+        .ok()
+        .is_some_and(|url| matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")));
     let client = if local { &LOCAL_CLIENT } else { &CLIENT }
         .get_or_init(|| {
             let builder = Client::builder().timeout(Duration::from_secs(90));
@@ -548,9 +572,15 @@ pub(crate) async fn request_json(
     if !service.api_key.is_empty() {
         request = request.bearer_auth(&service.api_key);
     }
-    let response = request.send().await.map_err(|error| {
+    let timeout_error = || {
+        format!(
+            "API 请求超时（单次上限 {} 秒），请缩小范围或检查模型服务后重试",
+            timeout.as_secs()
+        )
+    };
+    let response = request.timeout(timeout).send().await.map_err(|error| {
         if error.is_timeout() {
-            "API 请求超时，请检查服务地址或稍后重试".to_string()
+            timeout_error()
         } else if error.is_connect() {
             "无法连接 API 服务，请检查地址和网络".to_string()
         } else {
@@ -577,13 +607,23 @@ pub(crate) async fn request_json(
             format!("API 返回 HTTP {}：{}", status.as_u16(), details.join("；"))
         });
     }
-    let body: Value = response
-        .json()
-        .await
-        .map_err(|_| "API 未返回有效 JSON".to_string())?;
+    let body: Value = response.json().await.map_err(|error| {
+        if error.is_timeout() {
+            timeout_error()
+        } else {
+            "API 未返回有效 JSON".to_string()
+        }
+    })?;
     if is_minimax_endpoint(&service.base_url) {
-        if let Some(code) = body.pointer("/base_resp/status_code").and_then(Value::as_i64).filter(|code| *code != 0) {
-            let message = body.pointer("/base_resp/status_msg").and_then(Value::as_str).unwrap_or("");
+        if let Some(code) = body
+            .pointer("/base_resp/status_code")
+            .and_then(Value::as_i64)
+            .filter(|code| *code != 0)
+        {
+            let message = body
+                .pointer("/base_resp/status_msg")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let message = sanitize_api_error(message, &service.api_key, 384);
             return Err(format!("MiniMax API 返回状态 {code}：{message}"));
         }

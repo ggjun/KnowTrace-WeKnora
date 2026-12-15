@@ -2,7 +2,7 @@ import { displayPath } from './paths';
 import type { Project, Repository, Workspace } from './types';
 
 export function projectName(project: Project) {
-  return displayPath(project.root).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || project.root;
+  return project.name?.trim() || displayPath(project.root).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || project.root;
 }
 
 export function memberIds(project: Project) {
