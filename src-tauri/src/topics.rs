@@ -102,7 +102,10 @@ fn run_topic_batch(
                 TopicBatchAction::ApplyTask => vault.apply_topic_task(&id).map(|_| ()),
                 TopicBatchAction::ApplyDraft => vault.apply_topic_draft(&id).map(|_| ()),
             };
-            TopicBatchResult { id, error: result.err() }
+            TopicBatchResult {
+                id,
+                error: result.err(),
+            }
         })
         .collect()
 }
@@ -116,21 +119,25 @@ mod batch_tests {
     fn batches_apply_valid_updates_around_a_conflicting_item() {
         let root = tempfile::tempdir().unwrap();
         let mut vault = Vault::open(root.path()).unwrap();
-        let repo = vault.add_repository(RepositoryInput {
-            name: "batch".into(),
-            remote: "https://github.com/example/batch".into(),
-        }).unwrap();
-        let memory = vault.save(MemoryInput {
-            id: None,
-            repository_id: repo.id.clone(),
-            title: "来源".into(),
-            kind: "决策".into(),
-            tags: vec![],
-            markdown: "## 结论\n原始结论".into(),
-            related_ids: vec![],
-            revision: None,
-            source: None,
-        }).unwrap();
+        let repo = vault
+            .add_repository(RepositoryInput {
+                name: "batch".into(),
+                remote: "https://github.com/example/batch".into(),
+            })
+            .unwrap();
+        let memory = vault
+            .save(MemoryInput {
+                id: None,
+                repository_id: repo.id.clone(),
+                title: "来源".into(),
+                kind: "决策".into(),
+                tags: vec![],
+                markdown: "## 结论\n原始结论".into(),
+                related_ids: vec![],
+                revision: None,
+                source: None,
+            })
+            .unwrap();
         let input = |title: &str| TopicInput {
             id: None,
             repository_id: repo.id.clone(),
@@ -139,8 +146,10 @@ mod batch_tests {
             memory_ids: vec![memory.summary.id.clone()],
             revision: None,
         };
-        let topics: Vec<_> = ["主题一", "主题二", "主题三"].into_iter()
-            .map(|title| vault.save_topic(input(title)).unwrap()).collect();
+        let topics: Vec<_> = ["主题一", "主题二", "主题三"]
+            .into_iter()
+            .map(|title| vault.save_topic(input(title)).unwrap())
+            .collect();
         let mut ids: Vec<_> = topics.iter().map(|topic| topic.id.clone()).collect();
         ids.push(ids[0].clone());
         let prepared = run_topic_batch(&mut vault, TopicBatchAction::Prepare, ids);
@@ -148,19 +157,31 @@ mod batch_tests {
         assert!(prepared.iter().all(|item| item.error.is_none()));
 
         let snapshot = vault.topic_tasks(Some(&repo.id)).unwrap();
-        let task_ids: Vec<_> = topics.iter().map(|topic| {
-            snapshot.iter().find(|task| task.topic_id == topic.id).unwrap().id.clone()
-        }).collect();
+        let task_ids: Vec<_> = topics
+            .iter()
+            .map(|topic| {
+                snapshot
+                    .iter()
+                    .find(|task| task.topic_id == topic.id)
+                    .unwrap()
+                    .id
+                    .clone()
+            })
+            .collect();
         for id in &task_ids {
             vault.claim_topic_task(id, "minimax", false).unwrap();
-            vault.submit_topic_task(id, "minimax", "核对后的结论").unwrap();
+            vault
+                .submit_topic_task(id, "minimax", "核对后的结论")
+                .unwrap();
         }
-        vault.save_topic(TopicInput {
-            id: Some(topics[1].id.clone()),
-            revision: Some(topics[1].revision),
-            content: "用户另行更新".into(),
-            ..input("主题二")
-        }).unwrap();
+        vault
+            .save_topic(TopicInput {
+                id: Some(topics[1].id.clone()),
+                revision: Some(topics[1].revision),
+                content: "用户另行更新".into(),
+                ..input("主题二")
+            })
+            .unwrap();
 
         let result = run_topic_batch(&mut vault, TopicBatchAction::ApplyTask, task_ids.clone());
         assert!(result[0].error.is_none());
@@ -184,7 +205,10 @@ pub async fn topic_task_list(
         .ok_or("请先打开记忆库")?
         .topic_tasks(repository_id.as_deref())?;
     let mut seen = std::collections::HashSet::new();
-    Ok(tasks.into_iter().filter(|task| seen.insert(task.topic_id.clone())).collect())
+    Ok(tasks
+        .into_iter()
+        .filter(|task| seen.insert(task.topic_id.clone()))
+        .collect())
 }
 #[tauri::command]
 pub async fn topic_task_claim(
@@ -495,7 +519,11 @@ mod tests {
             })
             .unwrap();
         vault
-            .change_state(&forgotten.summary.id, &forgotten.revision, MemoryStateChange::Forget)
+            .change_state(
+                &forgotten.summary.id,
+                &forgotten.revision,
+                MemoryStateChange::Forget,
+            )
             .unwrap();
 
         let superseded = vault
@@ -507,7 +535,9 @@ mod tests {
                     title: "旧轮询方案".into(),
                     kind: "决策".into(),
                     tags: vec![],
-                    markdown: "## 结论\nUI_SUPERSEDED_POLL。\n\n## 原文依据\n> UI_SUPERSEDED_POLL。\n".into(),
+                    markdown:
+                        "## 结论\nUI_SUPERSEDED_POLL。\n\n## 原文依据\n> UI_SUPERSEDED_POLL。\n"
+                            .into(),
                     related_ids: vec![],
                     revision: None,
                     source: None,

@@ -13,9 +13,9 @@ import {
   chooseGeminiCliFile, geminiCliInspect, geminiCliModels, geminiCliScan, geminiCliTest,
   chooseMiniMaxCliFile, minimaxCliInspect, minimaxCliModels, minimaxCliScan, minimaxCliTest,
 } from '../api';
-import { createServiceDraft, miniMaxEndpoints, modelPresets, normalizedEndpoint, providers, serviceInput } from '../model-services';
+import { createServiceDraft, miniMaxEndpoints, modelPresets, normalizedEndpoint, providers, reasoningEffortOptions, serviceInput, supportsReasoningEffort } from '../model-services';
 import type { ServiceDraft, ServiceKind } from '../model-services';
-import type { ChatBackend, CliSettings, CodexCliInfo, ConnectionTest, ServiceConfig, ServiceProvider } from '../types';
+import type { ChatBackend, CliSettings, CodexCliInfo, ConnectionTest, ReasoningEffort, ServiceConfig, ServiceProvider } from '../types';
 import { clientMarks } from '../client-marks';
 import AppSelect from './AppSelect.vue';
 import ModelCombobox from './ModelCombobox.vue';
@@ -100,6 +100,7 @@ let cliTestVersion = 0;
 let cached: Partial<Record<ServiceProvider, ServiceDraft>> = {};
 
 const isChat = computed(() => props.kind === 'chat');
+const showReasoningEffort = computed(() => isChat.value && supportsReasoningEffort(draft.value.provider));
 const backend = computed<ChatBackend>(() => (isChat.value ? (props.chatBackend ?? 'api') : 'api'));
 const lastCli = ref<Exclude<ChatBackend, 'api'>>('codexCli');
 const cliCommands = computed(() => cliProviders.find(provider => provider.backend === backend.value) ?? cliProviders[0]);
@@ -200,7 +201,7 @@ function resetModelCatalog(resetManual = false) {
 }
 
 watch(() => props.saved, () => { cached = {}; });
-watch(() => [draft.value.provider, draft.value.baseUrl, draft.value.model, draft.value.apiKey, draft.value.clearKey], () => {
+watch(() => [draft.value.provider, draft.value.baseUrl, draft.value.model, draft.value.apiKey, draft.value.clearKey, draft.value.reasoningEffort], () => {
   testVersion++;
   tests.running = false;
   tests.result = null;
@@ -574,6 +575,20 @@ function openCliGuide() {
             @click="models.manual = !models.manual"
           >{{ models.manual ? '从列表选择' : '手动输入模型 ID' }}</button>
         </div>
+      </div>
+
+      <div v-if="showReasoningEffort" class="field">
+        <span id="chat-reasoning-effort-label" class="model-field-label">思考强度</span>
+        <AppSelect
+          :model-value="draft.reasoningEffort ?? 'auto'"
+          :options="reasoningEffortOptions"
+          :disabled="disabled"
+          aria-labelledby="chat-reasoning-effort-label"
+          aria-label="思考强度"
+          data-testid="chat-reasoning-effort"
+          @update:model-value="draft.reasoningEffort = $event as ReasoningEffort"
+        />
+        <small class="model-hint">选择具体档位需要当前模型和服务支持 reasoning_effort。自动使用服务默认值。</small>
       </div>
 
       <footer class="model-service-footer">

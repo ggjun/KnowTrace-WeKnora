@@ -847,13 +847,19 @@ fn submission_result_is_correlated_to_last_tool_call_in_successful_turn() {
 
 #[test]
 fn failed_turn_returns_claim_receipt_without_archiving() {
-    let directory = fixture(); let path = directory.path().join("claim-failed.jsonl");
-    let mut events = turn(1, 1000); let mut end = events.pop().unwrap(); end["data"]["reason"]["kind"] = json!("failed");
+    let directory = fixture();
+    let path = directory.path().join("claim-failed.jsonl");
+    let mut events = turn(1, 1000);
+    let mut end = events.pop().unwrap();
+    end["data"]["reason"]["kind"] = json!("failed");
     events.extend([
         event("tool/call", 1250, json!({"turn":1,"callId":"claim","name":"mcp__knowtrace__claim_memory_task","arguments":"{}"})),
         event("tool/result", 1260, json!({"turn":1,"message":{"toolCallId":"claim","content":[{"type":"text","text":"{\"claimReceipt\":\"CLAIM-test\"}"}]}})), end,
     ]);
-    let mut rows = vec![header("test")]; rows.extend(numbered(&events, 0)); fs::write(&path, jsonl(&rows)).unwrap();
+    let mut rows = vec![header("test")];
+    rows.extend(numbered(&events, 0));
+    fs::write(&path, jsonl(&rows)).unwrap();
     let batch = read_turns(&path, &Cursor::default(), ENABLED).unwrap();
-    assert!(batch.turns.is_empty()); assert_eq!(batch.ended_claims, vec!["CLAIM-test"]);
+    assert!(batch.turns.is_empty());
+    assert_eq!(batch.ended_claims, vec!["CLAIM-test"]);
 }

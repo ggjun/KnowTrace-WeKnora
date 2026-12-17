@@ -130,7 +130,7 @@ fn detail(id: String, mut turns: Vec<codex::CodexTurn>) -> Option<SessionDetail>
         project: last.cwd.clone(),
         completed_at: last.completed_at.clone(),
         turn_count: turns.len(),
-        // 字符统计包含角色标签与换行，与生成前的最终校验保持一致。
+        // 字符统计供选择页展示，包括发言角色与换行。
         char_count: turns
             .iter()
             .map(|t| {
@@ -335,6 +335,111 @@ pub(super) async fn read(state: &AppState, ids: Vec<String>) -> Result<Vec<Sessi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "显式指定本机配置目录后调用已接入的云端模型"]
+    async fn cloud_model_generates_from_local_project_sessions() {
+        let root =
+            std::env::var_os("KNOWTRACE_TEST_SETTINGS_DIR").expect("请指定本机知迹的配置目录");
+        let settings =
+            crate::config::SettingsStore::load(Path::new(&root), codex::default_codex_directory())
+                .unwrap();
+        let service = settings
+            .credentials(crate::config::ServiceKind::Chat)
+            .unwrap();
+        let url = url::Url::parse(&service.base_url).unwrap();
+        assert!(
+            matches!(url.scheme(), "https" | "http")
+                && !matches!(
+                    url.host_str(),
+                    None | Some("localhost" | "127.0.0.1" | "[::1]")
+                ),
+            "本验收使用已接入的云端模型"
+        );
+        let dirs = Directories {
+            codex: PathBuf::from(&settings.config().codex_directory),
+            harness: PathBuf::from(&settings.config().harness_directory),
+        };
+        let selected_ids = [
+            "rollout-2026-12-15T12-43-28-01a27803-3de3-77c0-87ac-d678a95612be.jsonl",
+            "rollout-2026-12-15T14-30-15-01a27532-3d9d-7231-9107-d4db9b188d5a_01a27865-0239-75a1-aee9-87b14923107c.jsonl",
+            "rollout-2026-12-14T23-35-56-01a27532-3d9d-7231-9107-d4db9b188d5a.jsonl",
+            "rollout-2026-12-15T14-52-37-01a27532-3d9d-7231-9107-d4db9b188d5a_01a27879-7bc5-7de3-bd0a-26e9c6d2afbe.jsonl",
+        ];
+        let selected_ids = selected_ids.map(str::to_owned);
+        let selected = collect(&dirs, Some(&selected_ids)).unwrap();
+        assert_eq!(selected.len(), selected_ids.len());
+        for item in &selected {
+            println!(
+                "读取本机对话 {} · {} 轮 · {} 字符",
+                item.session.id, item.session.turn_count, item.session.char_count
+            );
+        }
+        let timeout = std::time::Duration::from_secs(settings.config().generation_timeout_seconds);
+        let template = crate::weknora::prompt::DEFAULT;
+        let drafts = crate::weknora::generation::organize(
+            &service,
+            &selected,
+            false,
+            template,
+            timeout,
+            |stage| println!("{stage}"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(drafts[0].source_ids.len(), selected.len());
+        let markdown = &drafts[0].markdown;
+        if let Some(path) = std::env::var_os("KNOWTRACE_TEST_DRAFT_PATH") {
+            std::fs::write(path, markdown).unwrap();
+        }
+        println!(
+            "云端模型 {} · 标题 {} · {} 字符 · {} 个 H2",
+            service.model,
+            drafts[0].title,
+            markdown.chars().count(),
+            markdown.matches("\n## ").count()
+        );
+        for topic in ["回收站", "合并", "WeKnora"] {
+            assert!(markdown.contains(topic), "资料遗漏主题 {topic}");
+        }
+        assert!(markdown.contains("〔来源 "));
+        assert!(markdown.chars().count() > 1000);
+        assert!(markdown.contains("〔来源 "));
+        assert!(!markdown.contains("/Users/"));
+
+        let optimized = crate::weknora::prompt::improve(
+            &service,
+            template,
+            "增加要求：操作指南在有材料支持时补充回退方法及验证步骤。",
+            timeout,
+        )
+        .await
+        .unwrap();
+        assert!(
+            optimized.contains("回退")
+                && optimized.contains("验证")
+                && optimized.contains("WeKnora")
+        );
+        println!("模板优化返回 {} 字符", optimized.chars().count());
+
+        let revised = crate::weknora::generation::optimize(
+            &service,
+            &drafts[0],
+            "聚焦资料生成流程，只保留提示词模板、模型调用、超时和验证相关内容，并补充排查顺序。",
+            timeout,
+            &|stage| println!("{stage}"),
+        )
+        .await
+        .unwrap();
+        assert!(revised.markdown.contains("提示词") || revised.markdown.contains("模型"));
+        assert!(!revised.markdown.is_empty());
+        println!(
+            "AI 优化返回 {} 字符 · 标题 {}",
+            revised.markdown.chars().count(),
+            revised.title
+        );
+    }
     use serde_json::json;
     use std::fs;
 

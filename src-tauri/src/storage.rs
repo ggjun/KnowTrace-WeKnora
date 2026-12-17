@@ -3,7 +3,6 @@ pub use topics::*;
 mod projects;
 pub use projects::{Project, ProjectInput};
 mod tasks;
-pub use tasks::{ProjectTask, StageDraft, TaskChange, TaskDraft};
 use self::files::AttachmentLink;
 pub use self::files::{Attachment, FileChange, FileView};
 use crate::memory_markdown::{self, conclusion, excerpt, EvidenceSource, Suggestion};
@@ -18,6 +17,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+pub use tasks::{ProjectTask, StageDraft, TaskChange, TaskDraft};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,7 +33,9 @@ pub struct Repository {
     pub memory_count: usize,
 }
 
-fn git_basis() -> String { "git".into() }
+fn git_basis() -> String {
+    "git".into()
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -238,7 +240,9 @@ pub struct ArchiveSource {
 
 impl ArchiveSource {
     pub fn client(&self) -> &str {
-        self.client.as_deref().unwrap_or_else(|| crate::external_sessions::client_of(&self.source_id))
+        self.client
+            .as_deref()
+            .unwrap_or_else(|| crate::external_sessions::client_of(&self.source_id))
     }
 }
 
@@ -364,7 +368,8 @@ impl Vault {
             id: repository_id(&remote),
             name: name.into(),
             remote,
-            basis: git_basis(), root: None,
+            basis: git_basis(),
+            root: None,
             memory_count: 0,
         };
         fs::create_dir_all(self.root.join(&repository.id)).map_err(|e| e.to_string())?;
@@ -375,17 +380,41 @@ impl Vault {
     }
 
     pub fn ensure_folder_repository(&mut self, id: &str, root: &str) -> Result<Repository, String> {
-        let path = Path::new(root).canonicalize().map_err(|e| format!("项目目录 {root} 无法访问：{e}"))?;
-        if !path.is_dir() { return Err("项目根目录不是文件夹".into()); }
+        let path = Path::new(root)
+            .canonicalize()
+            .map_err(|e| format!("项目目录 {root} 无法访问：{e}"))?;
+        if !path.is_dir() {
+            return Err("项目根目录不是文件夹".into());
+        }
         let root = path.display().to_string();
-        if let Some(other) = self.repositories.values().find(|r| r.id != id && r.basis == "folder" && r.root.as_deref() == Some(&root)) {
+        if let Some(other) = self
+            .repositories
+            .values()
+            .find(|r| r.id != id && r.basis == "folder" && r.root.as_deref() == Some(&root))
+        {
             return Err(format!("该目录已属于仓库「{}」", other.name));
         }
-        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        let name = path
+            .file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned();
         let repository = match self.repositories.get(id) {
-            Some(existing) if existing.basis != "folder" => return Err("仓库身份与文件夹身份冲突".into()),
-            Some(existing) => Repository { root: Some(root), ..existing.clone() },
-            None => Repository { id: id.into(), name, remote: String::new(), basis: "folder".into(), root: Some(root), memory_count: 0 },
+            Some(existing) if existing.basis != "folder" => {
+                return Err("仓库身份与文件夹身份冲突".into())
+            }
+            Some(existing) => Repository {
+                root: Some(root),
+                ..existing.clone()
+            },
+            None => Repository {
+                id: id.into(),
+                name,
+                remote: String::new(),
+                basis: "folder".into(),
+                root: Some(root),
+                memory_count: 0,
+            },
         };
         fs::create_dir_all(self.root.join(id)).map_err(|e| e.to_string())?;
         self.repositories.insert(id.into(), repository.clone());
@@ -403,8 +432,14 @@ impl Vault {
         if previous.remote != checkout.remote {
             return Err(format!("所选目录的 Git 地址与「{}」不匹配", previous.name));
         }
-        let repository = Repository { root: Some(checkout.root), ..previous.clone() };
-        let previous = self.repositories.insert(id.into(), repository.clone()).unwrap();
+        let repository = Repository {
+            root: Some(checkout.root),
+            ..previous.clone()
+        };
+        let previous = self
+            .repositories
+            .insert(id.into(), repository.clone())
+            .unwrap();
         if let Err(error) = self.persist_repositories() {
             self.repositories.insert(id.into(), previous);
             return Err(error);
@@ -477,12 +512,15 @@ impl Vault {
                 return Err(format!("该 Git 远程地址已接入仓库「{}」", existing.name));
             }
         }
-        let root = (remote == previous.remote).then(|| previous.root.clone()).flatten();
+        let root = (remote == previous.remote)
+            .then(|| previous.root.clone())
+            .flatten();
         Ok(Repository {
             id: updated_id,
             name,
             remote,
-            basis: previous.basis.clone(), root,
+            basis: previous.basis.clone(),
+            root,
             memory_count: previous.memory_count,
         })
     }
@@ -601,7 +639,10 @@ impl Vault {
         let mut paths = Vec::new();
         markdown_files(&self.root, &mut paths)?;
         paths.sort_by_cached_key(|path| {
-            (!existing.contains_key(path.to_string_lossy().as_ref()), path.clone())
+            (
+                !existing.contains_key(path.to_string_lossy().as_ref()),
+                path.clone(),
+            )
         });
         let mut records = Vec::new();
         let mut ids = BTreeSet::new();
@@ -620,10 +661,8 @@ impl Vault {
                 let mut document = parse_document_text(&raw)?;
                 let declared_id = field(&document.meta, "id");
                 if let Some(id) = declared_id.as_ref().filter(|id| ids.contains(*id)) {
-                    self.warnings.push(format!(
-                        "重复记忆 ID {id}，已跳过 {}",
-                        path.display()
-                    ));
+                    self.warnings
+                        .push(format!("重复记忆 ID {id}，已跳过 {}", path.display()));
                     return Ok(None);
                 }
                 let moved = if previous.is_none() {
@@ -955,9 +994,9 @@ impl Vault {
                 }
                 let (state, event) = match change {
                     MemoryStateChange::Forget => (RetentionState::Forgotten, "人工遗忘"),
-                    MemoryStateChange::Restore { priority: Some(priority) }
-                        if priority != record.summary.state.priority =>
-                    {
+                    MemoryStateChange::Restore {
+                        priority: Some(priority),
+                    } if priority != record.summary.state.priority => {
                         set_manual_priority(&mut document.meta, priority)?;
                         (RetentionState::Active, "人工恢复并设定优先级")
                     }
@@ -1151,7 +1190,9 @@ impl Vault {
         let replacement = previous != memory.summary.trim()
             && memory.conclusion_change != Some(ConclusionChange::Unchanged);
         if !memory.file_paths.is_empty()
-            && sources.iter().any(|previous| previous.client() == source.client())
+            && sources
+                .iter()
+                .any(|previous| previous.client() == source.client())
             && !files_changed
             && !priority_changed
             && !replacement
@@ -1236,7 +1277,10 @@ impl Vault {
                 tags.push(tag.clone());
             }
         }
-        let mut followups: Vec<_> = sources.into_iter().skip(usize::from(has_initial_archive)).collect();
+        let mut followups: Vec<_> = sources
+            .into_iter()
+            .skip(usize::from(has_initial_archive))
+            .collect();
         followups.push(source.clone());
         let mut code_paths = strings(&document.meta, "code_paths")?;
         code_paths.extend(memory.code_paths.iter().cloned());
@@ -1281,7 +1325,10 @@ impl Vault {
         validate_memory(&input)?;
         let mut body = input.markdown.clone();
         let mut update = if let Some(source) = source {
-            format!("自动归档 · {}", crate::external_sessions::label_for_client(source.client()))
+            format!(
+                "自动归档 · {}",
+                crate::external_sessions::label_for_client(source.client())
+            )
         } else {
             "人工创建记忆".to_string()
         };
@@ -1499,7 +1546,8 @@ impl Vault {
                 name: field(&document.meta, "repository_name")
                     .unwrap_or_else(|| folder.to_string()),
                 remote: remote.unwrap_or_default(),
-                basis: git_basis(), root: None,
+                basis: git_basis(),
+                root: None,
                 memory_count: 0,
             });
         let id = field(&document.meta, "id").unwrap_or_else(|| {

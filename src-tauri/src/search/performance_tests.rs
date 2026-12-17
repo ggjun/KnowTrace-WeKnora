@@ -259,6 +259,7 @@ async fn process_cold_search_worker() {
         base_url: input.base_url,
         model: input.model,
         api_key: "test-only-key".into(),
+        reasoning_effort: crate::config::ReasoningEffort::Auto,
     };
     let request = SearchRequest {
         mode: Default::default(),

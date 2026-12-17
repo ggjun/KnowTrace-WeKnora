@@ -28,7 +28,8 @@ fn target(client: &str, scope: &str, project_path: &str) -> Result<PathBuf, Stri
             .or_else(|| dirs::home_dir().map(|p| p.join(".dsh")))
             .ok_or("无法定位 Harness 目录")?,
         ("antigravity", "user") => dirs::home_dir()
-            .ok_or("无法定位 Antigravity 目录")?.join(".gemini/config"),
+            .ok_or("无法定位 Antigravity 目录")?
+            .join(".gemini/config"),
         ("codex" | "harness" | "minimax" | "antigravity", "project") => {
             let p = Path::new(project_path);
             if !p.is_dir() {

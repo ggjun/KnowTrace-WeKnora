@@ -3,8 +3,7 @@ use crate::{
     config::{ServiceInput, SettingsStore, UpdateSettings},
     model_api::{ConclusionChange, ExtractedMemory},
     storage::{
-        ArchiveSource, ConclusionState, MemoryStateChange, Priority, ReconcileSelection,
-        TopicInput,
+        ArchiveSource, ConclusionState, MemoryStateChange, Priority, ReconcileSelection, TopicInput,
     },
 };
 
@@ -44,24 +43,29 @@ async fn http_compact_context_filters_states_prioritizes_relevant_core_and_guard
                 base_url: "http://127.0.0.1:9/v1".into(),
                 model: "unused".into(),
                 api_key: None,
+                reasoning_effort: crate::config::ReasoningEffort::Auto,
             },
             embedding: ServiceInput {
                 provider: None,
                 base_url: "http://127.0.0.1:9/v1".into(),
                 model: "unused".into(),
                 api_key: None,
+                reasoning_effort: crate::config::ReasoningEffort::Auto,
             },
             codex_directory: root.path().join("codex").display().to_string(),
             harness_directory: root.path().join("harness").display().to_string(),
             chat_backend: "api".into(),
             codex_cli_path: String::new(),
             codex_cli_model: String::new(),
-            minimax_cli: Default::default(), gemini_cli: Default::default(), antigravity_cli: Default::default(),
+            minimax_cli: Default::default(),
+            gemini_cli: Default::default(),
+            antigravity_cli: Default::default(),
             repository_mode: "git".into(),
             repository_roots: Vec::new(),
             archive_sources: vec!["codex".into()],
             archive_enabled: false,
             run_in_background: false,
+            generation_timeout_seconds: 300,
         })
         .unwrap();
 
@@ -172,7 +176,9 @@ async fn http_compact_context_filters_states_prioritizes_relevant_core_and_guard
                 title: "旧版轮询方案".into(),
                 kind: "决策".into(),
                 tags: vec![],
-                markdown: "## 结论\n\nHTTP_SUPERSEDED_POLL\n\n## 原文依据\n\n> HTTP_SUPERSEDED_POLL\n".into(),
+                markdown:
+                    "## 结论\n\nHTTP_SUPERSEDED_POLL\n\n## 原文依据\n\n> HTTP_SUPERSEDED_POLL\n"
+                        .into(),
                 related_ids: vec![],
                 revision: None,
                 source: None,
@@ -399,9 +405,7 @@ async fn http_compact_context_filters_states_prioritizes_relevant_core_and_guard
     assert_eq!(title_text, ui_title.text);
 
     // Explicit read_memory on stale topic still reads historical content with warning prefix.
-    let topic_read = client
-        .call("read_memory", json!({ "id": topic.id }))
-        .await;
+    let topic_read = client.call("read_memory", json!({ "id": topic.id })).await;
     assert_eq!(topic_read["isError"], false);
     assert!(topic_read["structuredContent"]["markdown"]
         .as_str()

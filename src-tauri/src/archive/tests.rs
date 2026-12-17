@@ -48,17 +48,26 @@ impl Fixture {
             base_url: "https://fixture.invalid/v1".into(),
             model: "fixture".into(),
             has_api_key: false,
+            reasoning_effort: crate::config::ReasoningEffort::Auto,
         };
         let config = AppConfig {
             chat: service.clone(),
             embedding: service,
             codex_directory: directory.path().join("codex").display().to_string(),
             harness_directory: directory.path().join("harness").display().to_string(),
-            chat_backend: "api".into(), codex_cli_path: String::new(), codex_cli_model: String::new(), minimax_cli: Default::default(), gemini_cli: Default::default(), antigravity_cli: Default::default(), repository_mode: "git".into(), repository_roots: Vec::new(),
+            chat_backend: "api".into(),
+            codex_cli_path: String::new(),
+            codex_cli_model: String::new(),
+            minimax_cli: Default::default(),
+            gemini_cli: Default::default(),
+            antigravity_cli: Default::default(),
+            repository_mode: "git".into(),
+            repository_roots: Vec::new(),
             archive_sources: sources.iter().map(|source| (*source).into()).collect(),
             archive_enabled: true,
             archive_started_at: None,
             run_in_background: false,
+            generation_timeout_seconds: 300,
         };
         let codex = Path::new(&config.codex_directory).join("sessions/rollout-fixture.jsonl");
         let harness = Path::new(&config.harness_directory)
@@ -400,14 +409,28 @@ fn codex_cli_and_desktop_archive_selections_are_independent() {
     let mut desktop = cli.clone();
     desktop.source_id = "codex:desktop:turn".into();
     desktop.codex_surface = Some(codex::CodexSurface::App);
-    pipeline.ingest(&fixture.codex, &batch.cursor, &[cli.clone(), desktop.clone()]).unwrap();
+    pipeline
+        .ingest(
+            &fixture.codex,
+            &batch.cursor,
+            &[cli.clone(), desktop.clone()],
+        )
+        .unwrap();
     for (source, turn) in [("codex-cli", cli), ("codex-app", desktop)] {
-        let pending = pipeline.next_turn_for_sources(&[source.into()]).unwrap().unwrap();
+        let pending = pipeline
+            .next_turn_for_sources(&[source.into()])
+            .unwrap()
+            .unwrap();
         assert_eq!(pending.source_id, turn.source_id);
     }
     let mut both = fixture.config.clone();
     both.archive_sources.push("codex-app".into());
-    assert!(matches!(collect_activations(&fixture.config, &both).unwrap().as_slice(), [SourceBaseline::External("codex-app")]));
+    assert!(matches!(
+        collect_activations(&fixture.config, &both)
+            .unwrap()
+            .as_slice(),
+        [SourceBaseline::External("codex-app")]
+    ));
 }
 
 #[test]
@@ -509,30 +532,76 @@ fn materialized_harness_memory_keeps_its_label_evidence_and_session_link() {
 #[test]
 fn disabled_archive_releases_claim_without_scheduling_or_replaying_turn() {
     use crate::storage::{MemoryInput, RepositoryInput, TopicInput};
-    let mut fixture = Fixture::new(&["codex"]); fixture.config.archive_enabled = false;
+    let mut fixture = Fixture::new(&["codex"]);
+    fixture.config.archive_enabled = false;
     let (mut vault, mut pipeline) = fixture.workspace();
-    let repository = vault.add_repository(RepositoryInput { name:"project".into(), remote:REMOTE.into() }).unwrap();
-    let memory = vault.save(MemoryInput { id:None, repository_id:repository.id.clone(), title:"原事项".into(), kind:"决策".into(), tags:vec![], markdown:"## 结论\n原结论".into(), related_ids:vec![], revision:None, source:None }).unwrap();
-    let topic = vault.save_topic(TopicInput { id:None, repository_id:repository.id, title:"主题".into(), content:"结论".into(), memory_ids:vec![memory.summary.id], revision:None }).unwrap();
+    let repository = vault
+        .add_repository(RepositoryInput {
+            name: "project".into(),
+            remote: REMOTE.into(),
+        })
+        .unwrap();
+    let memory = vault
+        .save(MemoryInput {
+            id: None,
+            repository_id: repository.id.clone(),
+            title: "原事项".into(),
+            kind: "决策".into(),
+            tags: vec![],
+            markdown: "## 结论\n原结论".into(),
+            related_ids: vec![],
+            revision: None,
+            source: None,
+        })
+        .unwrap();
+    let topic = vault
+        .save_topic(TopicInput {
+            id: None,
+            repository_id: repository.id,
+            title: "主题".into(),
+            content: "结论".into(),
+            memory_ids: vec![memory.summary.id],
+            revision: None,
+        })
+        .unwrap();
     let task = vault.prepare_topic_task(&topic.id).unwrap();
     vault.claim_topic_task(&task.id, "test", false).unwrap();
     let receipt = vault.issue_topic_claim_receipt(&task.id).unwrap();
-    append_rows(&fixture.codex, &[
-        json!({"timestamp":time(1000),"type":"event_msg","payload":{"type":"task_started","turn_id":"claim-turn"}}),
-        json!({"timestamp":time(1100),"type":"event_msg","payload":{"type":"user_message","message":USER}}),
-        json!({"timestamp":time(1200),"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","server":"knowtrace","tool":"claim_memory_task","status":"completed","result":{"claimReceipt":receipt}}}}),
-        json!({"timestamp":time(1300),"type":"event_msg","payload":{"type":"task_complete","turn_id":"claim-turn","last_agent_message":ASSISTANT}}),
-    ], false);
+    append_rows(
+        &fixture.codex,
+        &[
+            json!({"timestamp":time(1000),"type":"event_msg","payload":{"type":"task_started","turn_id":"claim-turn"}}),
+            json!({"timestamp":time(1100),"type":"event_msg","payload":{"type":"user_message","message":USER}}),
+            json!({"timestamp":time(1200),"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","server":"knowtrace","tool":"claim_memory_task","status":"completed","result":{"claimReceipt":receipt}}}}),
+            json!({"timestamp":time(1300),"type":"event_msg","payload":{"type":"task_complete","turn_id":"claim-turn","last_agent_message":ASSISTANT}}),
+        ],
+        false,
+    );
     assert!(vault.has_active_topic_claims().unwrap());
     scan_claims(&mut vault, &pipeline, &fixture.config).unwrap();
     assert!(!vault.has_active_topic_claims().unwrap());
     assert!(pipeline.next_turn().unwrap().is_none());
-    assert_eq!(pipeline.status(false, None, false, None).unwrap().api_requests, 0);
+    assert_eq!(
+        pipeline
+            .status(false, None, false, None)
+            .unwrap()
+            .api_requests,
+        0
+    );
     let cursors = collect_baseline(&fixture.config.codex_directory).unwrap();
-    pipeline.baseline(&fixture.config.codex_directory, &time(2000), &cursors).unwrap();
-    let after = codex::read_rollout(&fixture.codex, &pipeline.cursors().unwrap()[&fixture.codex], &time(2000)).unwrap();
+    pipeline
+        .baseline(&fixture.config.codex_directory, &time(2000), &cursors)
+        .unwrap();
+    let after = codex::read_rollout(
+        &fixture.codex,
+        &pipeline.cursors().unwrap()[&fixture.codex],
+        &time(2000),
+    )
+    .unwrap();
     assert!(after.turns.is_empty());
-    pipeline.ingest(&fixture.codex, &after.cursor, &after.turns).unwrap();
+    pipeline
+        .ingest(&fixture.codex, &after.cursor, &after.turns)
+        .unwrap();
     assert!(pipeline.next_turn().unwrap().is_none());
 }
 
@@ -595,6 +664,7 @@ sys.exit(1)
         base_url: api.service.base_url.clone(),
         model: api.service.model.clone(),
         has_api_key: false,
+        reasoning_effort: crate::config::ReasoningEffort::Auto,
     };
 
     fixture.append_codex_turn(1);
@@ -602,7 +672,9 @@ sys.exit(1)
     assert_eq!(batch.turns.len(), 1);
 
     let (mut vault, mut pipeline) = fixture.workspace();
-    pipeline.ingest(&fixture.codex, &batch.cursor, &batch.turns).unwrap();
+    pipeline
+        .ingest(&fixture.codex, &batch.cursor, &batch.turns)
+        .unwrap();
     let job = prepare_chat_from(
         fixture.directory.path(),
         &fixture.config,
@@ -613,7 +685,11 @@ sys.exit(1)
     .unwrap()
     .expect("expected cli chat job");
     assert_eq!(
-        pipeline.status(true, None, false, None).unwrap().recent_turns[0].status,
+        pipeline
+            .status(true, None, false, None)
+            .unwrap()
+            .recent_turns[0]
+            .status,
         "cli_extracting"
     );
     drop(pipeline);
@@ -634,7 +710,9 @@ sys.exit(1)
     let vault = Vault::open(fixture.directory.path()).unwrap();
     let memories = vault.search(None, "").unwrap();
     assert_eq!(memories.len(), 1);
-    assert!(fs::read_to_string(&memories[0].path).unwrap().contains(USER));
+    assert!(fs::read_to_string(&memories[0].path)
+        .unwrap()
+        .contains(USER));
 
     let pipeline = Pipeline::open(fixture.directory.path()).unwrap();
     let status = pipeline.status(true, None, false, None).unwrap();
@@ -649,7 +727,10 @@ sys.exit(1)
     assert_eq!(status.chat_output_tokens, 15);
     assert!(!status.usage_incomplete);
     assert_eq!(status.recent_turns[0].status, "saved");
-    assert_eq!(status.recent_turns[0].archive_source.as_deref(), Some("api"));
+    assert_eq!(
+        status.recent_turns[0].archive_source.as_deref(),
+        Some("api")
+    );
     assert!(status.recent_turns[0].cli_fallback);
     assert_eq!(
         status.recent_turns[0].fallback_reason.as_deref(),
@@ -663,7 +744,9 @@ sys.exit(1)
     let mut pipeline = Pipeline::open(fixture.directory.path()).unwrap();
     pipeline.recover_interrupted().unwrap();
     let replay = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
-    pipeline.ingest(&fixture.codex, &replay.cursor, &replay.turns).unwrap();
+    pipeline
+        .ingest(&fixture.codex, &replay.cursor, &replay.turns)
+        .unwrap();
     assert!(prepare_chat_from(
         fixture.directory.path(),
         &fixture.config,
@@ -693,18 +776,26 @@ async fn real_unavailable_cli_falls_back_to_counted_http_once_and_replay_makes_z
         }),
     )]);
     fixture.config.chat_backend = "codexCli".into();
-    fixture.config.codex_cli_path = fixture.directory.path().join("missing-codex").display().to_string();
+    fixture.config.codex_cli_path = fixture
+        .directory
+        .path()
+        .join("missing-codex")
+        .display()
+        .to_string();
     fixture.config.chat = ServiceConfig {
         provider: None,
         base_url: api.service.base_url.clone(),
         model: api.service.model.clone(),
         has_api_key: false,
+        reasoning_effort: crate::config::ReasoningEffort::Auto,
     };
 
     fixture.append_codex_turn(1);
     let batch = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
     let (mut vault, mut pipeline) = fixture.workspace();
-    pipeline.ingest(&fixture.codex, &batch.cursor, &batch.turns).unwrap();
+    pipeline
+        .ingest(&fixture.codex, &batch.cursor, &batch.turns)
+        .unwrap();
     let job = prepare_chat_from(
         fixture.directory.path(),
         &fixture.config,
@@ -734,7 +825,9 @@ async fn real_unavailable_cli_falls_back_to_counted_http_once_and_replay_makes_z
     assert!(status.recent_turns[0].cli_fallback);
 
     let replay = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
-    pipeline.ingest(&fixture.codex, &replay.cursor, &replay.turns).unwrap();
+    pipeline
+        .ingest(&fixture.codex, &replay.cursor, &replay.turns)
+        .unwrap();
     assert!(prepare_chat_from(
         fixture.directory.path(),
         &fixture.config,
@@ -752,14 +845,21 @@ async fn real_unavailable_cli_falls_back_to_counted_http_once_and_replay_makes_z
 async fn missing_api_credentials_and_cli_retry_success_keep_usage_and_fallback_flags_accurate() {
     let mut fixture = Fixture::new(&["codex"]);
     fixture.config.chat_backend = "codexCli".into();
-    fixture.config.codex_cli_path = fixture.directory.path().join("missing-codex").display().to_string();
+    fixture.config.codex_cli_path = fixture
+        .directory
+        .path()
+        .join("missing-codex")
+        .display()
+        .to_string();
     fixture.config.chat.has_api_key = true;
     fixture.append_codex_turn(1);
     let batch = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
     let source_id = batch.turns[0].source_id.clone();
 
     let (mut vault, mut pipeline) = fixture.workspace();
-    pipeline.ingest(&fixture.codex, &batch.cursor, &batch.turns).unwrap();
+    pipeline
+        .ingest(&fixture.codex, &batch.cursor, &batch.turns)
+        .unwrap();
     let job = prepare_chat_from(
         fixture.directory.path(),
         &fixture.config,
@@ -785,7 +885,10 @@ async fn missing_api_credentials_and_cli_retry_success_keep_usage_and_fallback_f
     assert!(!status.usage_incomplete);
     assert_eq!(status.recent_turns[0].status, "failed");
     assert!(!status.recent_turns[0].usage_incomplete);
-    assert!(pipeline.meta(&format!("unknown_usage:{source_id}")).unwrap().is_none());
+    assert!(pipeline
+        .meta(&format!("unknown_usage:{source_id}"))
+        .unwrap()
+        .is_none());
 
     pipeline.retry_failed().unwrap();
     let job = prepare_chat_from(
@@ -824,7 +927,10 @@ async fn missing_api_credentials_and_cli_retry_success_keep_usage_and_fallback_f
     assert_eq!(status.api_requests, 0);
     assert_eq!(status.cli_turns, 1);
     assert_eq!(status.recent_turns[0].status, "saved");
-    assert_eq!(status.recent_turns[0].archive_source.as_deref(), Some("cli"));
+    assert_eq!(
+        status.recent_turns[0].archive_source.as_deref(),
+        Some("cli")
+    );
     assert!(!status.recent_turns[0].cli_fallback);
     assert!(!status.usage_incomplete);
 }
@@ -843,14 +949,42 @@ fn unmatched_folder_turns_survive_restart_and_are_assigned_once_when_root_is_add
     apply_repository_mode(&mut codex_turns, &fixture.config);
     apply_repository_mode(&mut harness_turns, &fixture.config);
     let (vault, mut pipeline) = fixture.workspace();
-    pipeline.ingest_folder(false, &fixture.codex, &codex.cursor, &codex_turns, &codex_originals).unwrap();
-    pipeline.ingest_folder(true, &fixture.harness, &harness.cursor, &harness_turns, &harness_originals).unwrap();
+    pipeline
+        .ingest_folder(
+            false,
+            &fixture.codex,
+            &codex.cursor,
+            &codex_turns,
+            &codex_originals,
+        )
+        .unwrap();
+    pipeline
+        .ingest_folder(
+            true,
+            &fixture.harness,
+            &harness.cursor,
+            &harness_turns,
+            &harness_originals,
+        )
+        .unwrap();
     assert!(pipeline.next_turn().unwrap().is_none());
     let status = pipeline.status(true, None, false, None).unwrap();
-    assert_eq!(status.recent_turns.iter().filter(|turn| turn.status == "unassigned").count(), 2);
-    assert!(status.recent_turns.iter().all(|turn| turn.error.as_deref().unwrap().contains("项目文件夹")));
+    assert_eq!(
+        status
+            .recent_turns
+            .iter()
+            .filter(|turn| turn.status == "unassigned")
+            .count(),
+        2
+    );
+    assert!(status.recent_turns.iter().all(|turn| turn
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("项目文件夹")));
     assert_eq!(status.api_requests, 0);
-    drop(pipeline); drop(vault);
+    drop(pipeline);
+    drop(vault);
     let (mut vault, mut pipeline) = fixture.workspace();
     assert_eq!(pipeline.unassigned_turns().unwrap().len(), 2);
     fixture.config.repository_mode = "git".into();
@@ -858,7 +992,10 @@ fn unmatched_folder_turns_survive_restart_and_are_assigned_once_when_root_is_add
     assert_eq!(pipeline.unassigned_turns().unwrap().len(), 2);
     fixture.config.repository_mode = "folder".into();
     let project = fixture.directory.path().join("project");
-    fixture.config.repository_roots = vec![FolderRoot { id:"folder-stable".into(), path:project.display().to_string() }];
+    fixture.config.repository_roots = vec![FolderRoot {
+        id: "folder-stable".into(),
+        path: project.display().to_string(),
+    }];
     assign_waiting_folders(&mut pipeline, &fixture.config).unwrap();
     assert!(pipeline.unassigned_turns().unwrap().is_empty());
     let first = pipeline.next_turn().unwrap().unwrap();
@@ -866,79 +1003,192 @@ fn unmatched_folder_turns_survive_restart_and_are_assigned_once_when_root_is_add
     assert_eq!(first.assistant_text, ASSISTANT);
     assert_eq!(first.repositories()[0].id, "folder-stable");
     assert!(first.repository_remote.is_none());
-    let extraction = ChatExtraction { memories:vec![], usage:ApiUsage { input_tokens:1, output_tokens:1, reported:true }, latency_ms:0, input_truncated:false };
-    pipeline.extraction_complete(&first.source_id, &extraction).unwrap();
+    let extraction = ChatExtraction {
+        memories: vec![],
+        usage: ApiUsage {
+            input_tokens: 1,
+            output_tokens: 1,
+            reported: true,
+        },
+        latency_ms: 0,
+        input_truncated: false,
+    };
+    pipeline
+        .extraction_complete(&first.source_id, &extraction)
+        .unwrap();
     pipeline.materialize(&mut vault).unwrap();
     let second = pipeline.next_turn().unwrap().unwrap();
     assert_ne!(first.source_id, second.source_id);
-    pipeline.extraction_complete(&second.source_id, &extraction).unwrap();
+    pipeline
+        .extraction_complete(&second.source_id, &extraction)
+        .unwrap();
     pipeline.materialize(&mut vault).unwrap();
-    pipeline.ingest_folder(false, &fixture.codex, &codex.cursor, &codex_turns, &codex_originals).unwrap();
-    pipeline.ingest_folder(true, &fixture.harness, &harness.cursor, &harness_turns, &harness_originals).unwrap();
+    pipeline
+        .ingest_folder(
+            false,
+            &fixture.codex,
+            &codex.cursor,
+            &codex_turns,
+            &codex_originals,
+        )
+        .unwrap();
+    pipeline
+        .ingest_folder(
+            true,
+            &fixture.harness,
+            &harness.cursor,
+            &harness_turns,
+            &harness_originals,
+        )
+        .unwrap();
     assign_waiting_folders(&mut pipeline, &fixture.config).unwrap();
     assert!(pipeline.next_turn().unwrap().is_none());
-    assert_eq!(pipeline.status(true, None, false, None).unwrap().processed_turns, 2);
+    assert_eq!(
+        pipeline
+            .status(true, None, false, None)
+            .unwrap()
+            .processed_turns,
+        2
+    );
 }
 
 #[tokio::test]
 async fn failed_cli_without_available_api_does_not_claim_a_fallback_request() {
     let mut fixture = Fixture::new(&["codex"]);
-    fixture.config.chat_backend = "codexCli".into(); fixture.config.codex_cli_path = "cli-fixture".into();
+    fixture.config.chat_backend = "codexCli".into();
+    fixture.config.codex_cli_path = "cli-fixture".into();
     fixture.config.chat.has_api_key = true;
     fixture.append_codex_turn(1);
     let batch = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
     let (mut vault, mut pipeline) = fixture.workspace();
-    pipeline.ingest(&fixture.codex, &batch.cursor, &batch.turns).unwrap();
-    let job = prepare_chat_from(fixture.directory.path(), &fixture.config, Err("密钥不可用".into()), &mut vault, &mut pipeline).unwrap().unwrap();
-    drop(pipeline); drop(vault);
-    execute_chat_job_with(&DirectWorkspace, job, |_, _, _| Err(crate::codex_cli::CliError { message:"CLI 失败样本".into(), usage:Some(ApiUsage {input_tokens:19,output_tokens:6,reported:true}) })).await.unwrap();
+    pipeline
+        .ingest(&fixture.codex, &batch.cursor, &batch.turns)
+        .unwrap();
+    let job = prepare_chat_from(
+        fixture.directory.path(),
+        &fixture.config,
+        Err("密钥不可用".into()),
+        &mut vault,
+        &mut pipeline,
+    )
+    .unwrap()
+    .unwrap();
+    drop(pipeline);
+    drop(vault);
+    execute_chat_job_with(&DirectWorkspace, job, |_, _, _| {
+        Err(crate::codex_cli::CliError {
+            message: "CLI 失败样本".into(),
+            usage: Some(ApiUsage {
+                input_tokens: 19,
+                output_tokens: 6,
+                reported: true,
+            }),
+        })
+    })
+    .await
+    .unwrap();
     let pipeline = Pipeline::open(fixture.directory.path()).unwrap();
     let status = pipeline.status(true, None, false, None).unwrap();
     assert_eq!(status.api_requests, 0);
-    assert_eq!((status.cli_requests, status.cli_input_tokens, status.cli_output_tokens), (1,19,6));
+    assert_eq!(
+        (
+            status.cli_requests,
+            status.cli_input_tokens,
+            status.cli_output_tokens
+        ),
+        (1, 19, 6)
+    );
     assert!(!status.recent_turns[0].cli_fallback);
-    assert!(status.recent_turns[0].error.as_deref().unwrap().contains("CLI 失败样本"));
-    assert!(status.recent_turns[0].error.as_deref().unwrap().contains("密钥不可用"));
+    assert!(status.recent_turns[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("CLI 失败样本"));
+    assert!(status.recent_turns[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("密钥不可用"));
 }
 
 #[test]
 fn unassigned_folder_keeps_submission_receipt_until_repository_is_known() {
-    use crate::{storage::ProjectInput, model_api::ArchiveOp};
+    use crate::{model_api::ArchiveOp, storage::ProjectInput};
     let mut fixture = Fixture::new(&["codex"]);
-    fixture.config.repository_mode = "folder".into(); fixture.config.repository_roots.clear();
+    fixture.config.repository_mode = "folder".into();
+    fixture.config.repository_roots.clear();
     let (vault, mut pipeline) = fixture.workspace();
     let project = fixture.directory.path().join("project");
-    let receipt = pipeline.submit_memory(&project.display().to_string(), &[ExtractedMemory {
-        op:Some(ArchiveOp::Create), title:"归档约束".into(), kind:"决策".into(), summary:USER.into(), details:ASSISTANT.into(), evidence:USER.into(), ..Default::default()
-    }]).unwrap();
-    append_rows(&fixture.codex, &[
-        json!({"timestamp":time(1000),"type":"event_msg","payload":{"type":"task_started","turn_id":"submission"}}),
-        json!({"timestamp":time(1100),"type":"event_msg","payload":{"type":"user_message","message":USER}}),
-        json!({"timestamp":time(1200),"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","server":"knowtrace","tool":"submit_memory","status":"completed","result":{"receipt":receipt}}}}),
-        json!({"timestamp":time(1300),"type":"event_msg","payload":{"type":"task_complete","turn_id":"submission","last_agent_message":ASSISTANT}}),
-    ], false);
+    let receipt = pipeline
+        .submit_memory(
+            &project.display().to_string(),
+            &[ExtractedMemory {
+                op: Some(ArchiveOp::Create),
+                title: "归档约束".into(),
+                kind: "决策".into(),
+                summary: USER.into(),
+                details: ASSISTANT.into(),
+                evidence: USER.into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    append_rows(
+        &fixture.codex,
+        &[
+            json!({"timestamp":time(1000),"type":"event_msg","payload":{"type":"task_started","turn_id":"submission"}}),
+            json!({"timestamp":time(1100),"type":"event_msg","payload":{"type":"user_message","message":USER}}),
+            json!({"timestamp":time(1200),"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","server":"knowtrace","tool":"submit_memory","status":"completed","result":{"receipt":receipt}}}}),
+            json!({"timestamp":time(1300),"type":"event_msg","payload":{"type":"task_complete","turn_id":"submission","last_agent_message":ASSISTANT}}),
+        ],
+        false,
+    );
     let batch = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
-    let originals = batch.turns.clone(); let mut turns = originals.clone();
+    let originals = batch.turns.clone();
+    let mut turns = originals.clone();
     apply_repository_mode(&mut turns, &fixture.config);
-    pipeline.ingest_folder(false, &fixture.codex, &batch.cursor, &turns, &originals).unwrap();
-    assert_eq!(pipeline.status(true, None, false, None).unwrap().recent_turns[0].status, "unassigned");
-    drop(pipeline); drop(vault);
+    pipeline
+        .ingest_folder(false, &fixture.codex, &batch.cursor, &turns, &originals)
+        .unwrap();
+    assert_eq!(
+        pipeline
+            .status(true, None, false, None)
+            .unwrap()
+            .recent_turns[0]
+            .status,
+        "unassigned"
+    );
+    drop(pipeline);
+    drop(vault);
     let (mut vault, mut pipeline) = fixture.workspace();
-    let saved = vault.save_project(ProjectInput {
-        root: project.display().to_string(), git: false, folder: true, default_basis: "folder".into(),
-    }).unwrap();
+    let saved = vault
+        .save_project(ProjectInput {
+            root: project.display().to_string(),
+            git: false,
+            folder: true,
+            default_basis: "folder".into(),
+        })
+        .unwrap();
     assign_waiting_projects(&vault, &mut pipeline, &fixture.config).unwrap();
     assert!(pipeline.next_turn().unwrap().is_none());
     pipeline.materialize(&mut vault).unwrap();
     let status = pipeline.status(true, None, false, None).unwrap();
-    assert_eq!(status.assistant_turns, 1); assert_eq!(status.api_requests, 0);
+    assert_eq!(status.assistant_turns, 1);
+    assert_eq!(status.api_requests, 0);
     assert_eq!(vault.search(None, "").unwrap().len(), 1);
-    assert!(fs::read_to_string(&vault.search(None, "").unwrap()[0].path).unwrap().contains(USER));
+    assert!(fs::read_to_string(&vault.search(None, "").unwrap()[0].path)
+        .unwrap()
+        .contains(USER));
     drop(vault);
     drop(pipeline);
     let (mut vault, mut pipeline) = fixture.workspace();
-    assert_eq!(vault.search(saved.folder_id.as_deref(), "").unwrap().len(), 1);
-    pipeline.ingest_folder(false, &fixture.codex, &batch.cursor, &turns, &originals).unwrap();
+    assert_eq!(
+        vault.search(saved.folder_id.as_deref(), "").unwrap().len(),
+        1
+    );
+    pipeline
+        .ingest_folder(false, &fixture.codex, &batch.cursor, &turns, &originals)
+        .unwrap();
     assign_waiting_projects(&vault, &mut pipeline, &fixture.config).unwrap();
     pipeline.materialize(&mut vault).unwrap();
     assert_eq!(vault.search(None, "").unwrap().len(), 1);
@@ -949,114 +1199,279 @@ async fn failed_or_unconfigured_cli_without_api_key_never_marks_api_fallback() {
     for configured in [true, false] {
         let mut fixture = Fixture::new(&["codex"]);
         fixture.config.chat_backend = "codexCli".into();
-        fixture.config.codex_cli_path = if configured { "cli-fixture".into() } else { String::new() };
+        fixture.config.codex_cli_path = if configured {
+            "cli-fixture".into()
+        } else {
+            String::new()
+        };
         fixture.config.chat.base_url = "https://api.openai.com/v1".into();
         fixture.config.chat.has_api_key = false;
         fixture.append_codex_turn(1);
-        let batch = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
+        let batch =
+            codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
         let (mut vault, mut pipeline) = fixture.workspace();
-        pipeline.ingest(&fixture.codex, &batch.cursor, &batch.turns).unwrap();
-        let job = prepare_chat_from(fixture.directory.path(), &fixture.config, Err("无密钥".into()), &mut vault, &mut pipeline).unwrap();
-        drop(pipeline); drop(vault);
+        pipeline
+            .ingest(&fixture.codex, &batch.cursor, &batch.turns)
+            .unwrap();
+        let job = prepare_chat_from(
+            fixture.directory.path(),
+            &fixture.config,
+            Err("无密钥".into()),
+            &mut vault,
+            &mut pipeline,
+        )
+        .unwrap();
+        drop(pipeline);
+        drop(vault);
         if let Some(job) = job {
-            execute_chat_job_with(&DirectWorkspace, job, |_, _, _| Err(crate::codex_cli::CliError { message:"CLI 失败样本".into(), usage:Some(ApiUsage {input_tokens:9,output_tokens:4,reported:true}) })).await.unwrap();
+            execute_chat_job_with(&DirectWorkspace, job, |_, _, _| {
+                Err(crate::codex_cli::CliError {
+                    message: "CLI 失败样本".into(),
+                    usage: Some(ApiUsage {
+                        input_tokens: 9,
+                        output_tokens: 4,
+                        reported: true,
+                    }),
+                })
+            })
+            .await
+            .unwrap();
         }
         let pipeline = Pipeline::open(fixture.directory.path()).unwrap();
         let status = pipeline.status(true, None, false, None).unwrap();
-        assert_eq!(status.api_requests, 0); assert!(!status.recent_turns[0].cli_fallback);
+        assert_eq!(status.api_requests, 0);
+        assert!(!status.recent_turns[0].cli_fallback);
         assert_eq!(status.recent_turns[0].status, "failed");
         assert_eq!(status.cli_requests, usize::from(configured));
-        if configured { assert!(status.recent_turns[0].error.as_deref().unwrap().contains("CLI 失败样本")); }
+        if configured {
+            assert!(status.recent_turns[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("CLI 失败样本"));
+        }
     }
 }
 
 #[tokio::test]
 async fn builtin_services_wait_for_key_and_custom_keyless_remains_usable() {
-    use crate::{config::ServiceProvider, storage::{MemoryInput, RepositoryInput}};
-    for provider in [ServiceProvider::Openai, ServiceProvider::Deepseek, ServiceProvider::Aihubmix, ServiceProvider::Custom] {
+    use crate::{
+        config::ServiceProvider,
+        storage::{MemoryInput, RepositoryInput},
+    };
+    for provider in [
+        ServiceProvider::Openai,
+        ServiceProvider::Deepseek,
+        ServiceProvider::Aihubmix,
+        ServiceProvider::Custom,
+    ] {
         let mut fixture = Fixture::new(&["codex"]);
         let api = crate::integration_tests::CountedApi::start(vec![
-            (200, json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"memories\":[]}"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}})),
-            (200, json!({"data":[{"embedding":[0.1,0.2,0.3]}],"usage":{"prompt_tokens":5}})),
+            (
+                200,
+                json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"memories\":[]}"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}),
+            ),
+            (
+                200,
+                json!({"data":[{"embedding":[0.1,0.2,0.3]}],"usage":{"prompt_tokens":5}}),
+            ),
         ]);
         let builtin = !matches!(provider, ServiceProvider::Custom);
         let mut credentials = api.service.clone();
-        let service = ServiceConfig { provider:Some(provider), base_url:api.service.base_url.clone(), model:api.service.model.clone(), has_api_key:false };
-        fixture.config.chat = service.clone(); fixture.config.embedding = service;
+        let service = ServiceConfig {
+            provider: Some(provider),
+            base_url: api.service.base_url.clone(),
+            model: api.service.model.clone(),
+            has_api_key: false,
+            reasoning_effort: crate::config::ReasoningEffort::Auto,
+        };
+        fixture.config.chat = service.clone();
+        fixture.config.embedding = service;
         fixture.append_codex_turn(1);
-        let batch = codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
+        let batch =
+            codex::read_rollout(&fixture.codex, &RolloutCursor::default(), ENABLED).unwrap();
         let (mut vault, mut pipeline) = fixture.workspace();
-        let repository = vault.add_repository(RepositoryInput { name:"fixture".into(), remote:REMOTE.into() }).unwrap();
-        vault.save(MemoryInput { id:None, repository_id:repository.id, title:"向量测试".into(), kind:"记录".into(), tags:vec![], markdown:"## 结论\n本地样本".into(), related_ids:vec![], revision:None, source:None }).unwrap();
-        pipeline.ingest(&fixture.codex, &batch.cursor, &batch.turns).unwrap();
-        pipeline.sync_embeddings(&vault, &embedding_key(&fixture.config.embedding), embedding_ready(&fixture.config.embedding)).unwrap();
+        let repository = vault
+            .add_repository(RepositoryInput {
+                name: "fixture".into(),
+                remote: REMOTE.into(),
+            })
+            .unwrap();
+        vault
+            .save(MemoryInput {
+                id: None,
+                repository_id: repository.id,
+                title: "向量测试".into(),
+                kind: "记录".into(),
+                tags: vec![],
+                markdown: "## 结论\n本地样本".into(),
+                related_ids: vec![],
+                revision: None,
+                source: None,
+            })
+            .unwrap();
+        pipeline
+            .ingest(&fixture.codex, &batch.cursor, &batch.turns)
+            .unwrap();
+        pipeline
+            .sync_embeddings(
+                &vault,
+                &embedding_key(&fixture.config.embedding),
+                embedding_ready(&fixture.config.embedding),
+            )
+            .unwrap();
         if builtin {
-            assert!(!chat_ready(&fixture.config.chat)); assert!(!embedding_ready(&fixture.config.embedding));
+            assert!(!chat_ready(&fixture.config.chat));
+            assert!(!embedding_ready(&fixture.config.embedding));
             assert!(pipeline.next_embedding().unwrap().is_none());
-            assert!(prepare_chat_from(fixture.directory.path(), &fixture.config, Ok(api.service.clone()), &mut vault, &mut pipeline).unwrap().is_none());
+            assert!(prepare_chat_from(
+                fixture.directory.path(),
+                &fixture.config,
+                Ok(api.service.clone()),
+                &mut vault,
+                &mut pipeline
+            )
+            .unwrap()
+            .is_none());
             assert!(api.requests().is_empty());
-            fixture.config.chat.has_api_key = true; fixture.config.embedding.has_api_key = true;
+            fixture.config.chat.has_api_key = true;
+            fixture.config.embedding.has_api_key = true;
             credentials.api_key = "local-test-key".into();
             pipeline.retry_failed().unwrap();
-            pipeline.sync_embeddings(&vault, &embedding_key(&fixture.config.embedding), embedding_ready(&fixture.config.embedding)).unwrap();
+            pipeline
+                .sync_embeddings(
+                    &vault,
+                    &embedding_key(&fixture.config.embedding),
+                    embedding_ready(&fixture.config.embedding),
+                )
+                .unwrap();
         } else {
-            assert!(chat_ready(&fixture.config.chat)); assert!(embedding_ready(&fixture.config.embedding));
+            assert!(chat_ready(&fixture.config.chat));
+            assert!(embedding_ready(&fixture.config.embedding));
         }
-        let job = prepare_chat_from(fixture.directory.path(), &fixture.config, Ok(credentials.clone()), &mut vault, &mut pipeline).unwrap().unwrap();
-        drop(pipeline); drop(vault);
-        execute_chat_job_with(&DirectWorkspace, job, |_,_,_| unreachable!()).await.unwrap();
+        let job = prepare_chat_from(
+            fixture.directory.path(),
+            &fixture.config,
+            Ok(credentials.clone()),
+            &mut vault,
+            &mut pipeline,
+        )
+        .unwrap()
+        .unwrap();
+        drop(pipeline);
+        drop(vault);
+        execute_chat_job_with(&DirectWorkspace, job, |_, _, _| unreachable!())
+            .await
+            .unwrap();
         let mut pipeline = Pipeline::open(fixture.directory.path()).unwrap();
         let embedding = pipeline.next_embedding().unwrap().unwrap();
         let result = model_api::embed(&credentials, &embedding.content).await;
         pipeline.embedding_complete(&embedding, result).unwrap();
-        assert_eq!(api.requests(), vec!["/v1/chat/completions", "/v1/embeddings"]);
+        assert_eq!(
+            api.requests(),
+            vec!["/v1/chat/completions", "/v1/embeddings"]
+        );
     }
 }
 
 #[test]
 fn legacy_builtin_endpoints_require_keys() {
-    for url in ["https://api.openai.com/v1", "https://api.deepseek.com/v1", "https://aihubmix.com/v1"] {
-        let service = ServiceConfig { provider:None, base_url:url.into(), model:"fixture".into(), has_api_key:false };
-        assert!(!chat_ready(&service)); assert!(!embedding_ready(&service));
+    for url in [
+        "https://api.openai.com/v1",
+        "https://api.deepseek.com/v1",
+        "https://aihubmix.com/v1",
+    ] {
+        let service = ServiceConfig {
+            provider: None,
+            base_url: url.into(),
+            model: "fixture".into(),
+            has_api_key: false,
+            reasoning_effort: crate::config::ReasoningEffort::Auto,
+        };
+        assert!(!chat_ready(&service));
+        assert!(!embedding_ready(&service));
     }
 }
 
 #[tokio::test]
 async fn missing_key_recovers_existing_failed_and_pending_vectors_without_erasing_usage() {
-    use crate::{config::ServiceProvider, storage::{MemoryInput, RepositoryInput}};
+    use crate::{
+        config::ServiceProvider,
+        storage::{MemoryInput, RepositoryInput},
+    };
     let fixture = Fixture::new(&["codex"]);
     let api = crate::integration_tests::CountedApi::start(vec![
         (401, json!({"error":{"message":"no key provided"}})),
-        (200, json!({"data":[{"embedding":[0.1,0.2,0.3]}],"usage":{"prompt_tokens":5}})),
-        (200, json!({"data":[{"embedding":[0.1,0.2,0.3]}],"usage":{"prompt_tokens":5}})),
+        (
+            200,
+            json!({"data":[{"embedding":[0.1,0.2,0.3]}],"usage":{"prompt_tokens":5}}),
+        ),
+        (
+            200,
+            json!({"data":[{"embedding":[0.1,0.2,0.3]}],"usage":{"prompt_tokens":5}}),
+        ),
     ]);
-    let mut service = ServiceConfig { provider:Some(ServiceProvider::Aihubmix), base_url:api.service.base_url.clone(), model:api.service.model.clone(), has_api_key:true };
+    let mut service = ServiceConfig {
+        provider: Some(ServiceProvider::Aihubmix),
+        base_url: api.service.base_url.clone(),
+        model: api.service.model.clone(),
+        has_api_key: true,
+        reasoning_effort: crate::config::ReasoningEffort::Auto,
+    };
     let (mut vault, mut pipeline) = fixture.workspace();
-    let repository = vault.add_repository(RepositoryInput {name:"fixture".into(),remote:REMOTE.into()}).unwrap();
+    let repository = vault
+        .add_repository(RepositoryInput {
+            name: "fixture".into(),
+            remote: REMOTE.into(),
+        })
+        .unwrap();
     for title in ["曾失败", "等待中"] {
-        vault.save(MemoryInput {id:None,repository_id:repository.id.clone(),title:title.into(),kind:"记录".into(),tags:vec![],markdown:"## 结论\n向量样本".into(),related_ids:vec![],revision:None,source:None}).unwrap();
+        vault
+            .save(MemoryInput {
+                id: None,
+                repository_id: repository.id.clone(),
+                title: title.into(),
+                kind: "记录".into(),
+                tags: vec![],
+                markdown: "## 结论\n向量样本".into(),
+                related_ids: vec![],
+                revision: None,
+                source: None,
+            })
+            .unwrap();
     }
-    pipeline.sync_embeddings(&vault, &embedding_key(&service), embedding_ready(&service)).unwrap();
+    pipeline
+        .sync_embeddings(&vault, &embedding_key(&service), embedding_ready(&service))
+        .unwrap();
     let failed = pipeline.next_embedding().unwrap().unwrap();
     let result = model_api::embed(&api.service, &failed.content).await;
-    assert!(result.is_err()); pipeline.embedding_complete(&failed, result).unwrap();
+    assert!(result.is_err());
+    pipeline.embedding_complete(&failed, result).unwrap();
     assert_eq!(api.requests().len(), 1);
     service.has_api_key = false;
-    pipeline.sync_embeddings(&vault, &embedding_key(&service), embedding_ready(&service)).unwrap();
+    pipeline
+        .sync_embeddings(&vault, &embedding_key(&service), embedding_ready(&service))
+        .unwrap();
     assert!(pipeline.next_embedding().unwrap().is_none());
     let status = pipeline.status(true, None, false, None).unwrap();
-    assert_eq!(status.failed_embeddings, 0); assert_eq!(status.pending_embeddings, 2);
-    assert_eq!(status.memory_embedding_requests, 1); assert!(status.memory_embedding_usage_incomplete);
+    assert_eq!(status.failed_embeddings, 0);
+    assert_eq!(status.pending_embeddings, 2);
+    assert_eq!(status.memory_embedding_requests, 1);
+    assert!(status.memory_embedding_usage_incomplete);
     assert_eq!(api.requests().len(), 1);
     service.has_api_key = true;
-    pipeline.sync_embeddings(&vault, &embedding_key(&service), embedding_ready(&service)).unwrap();
+    pipeline
+        .sync_embeddings(&vault, &embedding_key(&service), embedding_ready(&service))
+        .unwrap();
     while let Some(job) = pipeline.next_embedding().unwrap() {
         let result = model_api::embed(&api.service, &job.content).await;
         pipeline.embedding_complete(&job, result).unwrap();
     }
     let status = pipeline.status(true, None, false, None).unwrap();
-    assert_eq!(status.pending_embeddings, 0); assert_eq!(status.failed_embeddings, 0);
-    assert_eq!(status.memory_embedding_requests, 3); assert_eq!(status.memory_embedding_input_tokens, 10);
+    assert_eq!(status.pending_embeddings, 0);
+    assert_eq!(status.failed_embeddings, 0);
+    assert_eq!(status.memory_embedding_requests, 3);
+    assert_eq!(status.memory_embedding_input_tokens, 10);
     assert!(status.memory_embedding_usage_incomplete);
     assert_eq!(api.requests().len(), 3);
 }

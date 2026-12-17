@@ -382,7 +382,11 @@ struct PendingTurn {
     produced_files: BTreeSet<PathBuf>,
 }
 
-fn archive_turns(path: &Path, log: &SessionLog, enabled_at: DateTime<Utc>) -> (Vec<CodexTurn>, Vec<String>) {
+fn archive_turns(
+    path: &Path,
+    log: &SessionLog,
+    enabled_at: DateTime<Utc>,
+) -> (Vec<CodexTurn>, Vec<String>) {
     if log.header["origin"] == "subagent" {
         return (Vec::new(), Vec::new());
     }
@@ -468,10 +472,16 @@ fn archive_turns(path: &Path, log: &SessionLog, enabled_at: DateTime<Utc>) -> (V
                     .as_mut()
                     .filter(|active| data["turn"].as_u64() == Some(active.id))
                 {
-                    if data["name"].as_str().is_some_and(|name| name == "claim_memory_task" || name.ends_with("__claim_memory_task")) {
-                        if let Some(id) = data["callId"].as_str() { active.claim_calls.push(id.to_owned()); }
+                    if data["name"].as_str().is_some_and(|name| {
+                        name == "claim_memory_task" || name.ends_with("__claim_memory_task")
+                    }) {
+                        if let Some(id) = data["callId"].as_str() {
+                            active.claim_calls.push(id.to_owned());
+                        }
                     }
-                    if data["name"].as_str().is_some_and(|name| name == "submit_memory" || name.ends_with("__submit_memory")) {
+                    if data["name"].as_str().is_some_and(|name| {
+                        name == "submit_memory" || name.ends_with("__submit_memory")
+                    }) {
                         active.submission_call = data["callId"].as_str().map(str::to_owned);
                         active.submission_receipt = Some(String::new());
                     }
@@ -491,15 +501,23 @@ fn archive_turns(path: &Path, log: &SessionLog, enabled_at: DateTime<Utc>) -> (V
                 }
             }
             "tool/result" => {
-                if let Some(active) = active.as_mut().filter(|active| data["turn"].as_u64() == Some(active.id)) {
+                if let Some(active) = active
+                    .as_mut()
+                    .filter(|active| data["turn"].as_u64() == Some(active.id))
+                {
                     if let Some(id) = data["message"]["toolCallId"].as_str() {
                         if active.claim_calls.iter().any(|call| call == id) {
-                            active.claim_receipts.extend(codex::claim_receipts(&data["message"]));
+                            active
+                                .claim_receipts
+                                .extend(codex::claim_receipts(&data["message"]));
                             active.claim_calls.retain(|call| call != id);
                         }
                     }
-                    if active.submission_call.as_deref() == data["message"]["toolCallId"].as_str() && active.submission_call.is_some() {
-                        active.submission_receipt = Some(codex::submission_receipt(&data["message"]).unwrap_or_default());
+                    if active.submission_call.as_deref() == data["message"]["toolCallId"].as_str()
+                        && active.submission_call.is_some()
+                    {
+                        active.submission_receipt =
+                            Some(codex::submission_receipt(&data["message"]).unwrap_or_default());
                     }
                 }
             }

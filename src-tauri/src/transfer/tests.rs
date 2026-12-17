@@ -14,18 +14,27 @@ fn fixture() -> tempfile::TempDir {
 
 fn config() -> AppConfig {
     AppConfig {
-        chat_backend: "api".into(), codex_cli_path: String::new(), codex_cli_model: String::new(), minimax_cli: Default::default(), gemini_cli: Default::default(), antigravity_cli: Default::default(), repository_mode: "git".into(), repository_roots: Vec::new(),
+        chat_backend: "api".into(),
+        codex_cli_path: String::new(),
+        codex_cli_model: String::new(),
+        minimax_cli: Default::default(),
+        gemini_cli: Default::default(),
+        antigravity_cli: Default::default(),
+        repository_mode: "git".into(),
+        repository_roots: Vec::new(),
         chat: ServiceConfig {
             provider: None,
             base_url: "https://api.openai.com/v1".into(),
             model: "gpt-4.1-mini".into(),
             has_api_key: true,
+            reasoning_effort: crate::config::ReasoningEffort::Auto,
         },
         embedding: ServiceConfig {
             provider: None,
             base_url: "https://api.openai.com/v1".into(),
             model: "text-embedding-3-small".into(),
             has_api_key: true,
+            reasoning_effort: crate::config::ReasoningEffort::Auto,
         },
         codex_directory: "/private/codex-path".into(),
         harness_directory: "/private/harness-path".into(),
@@ -33,6 +42,7 @@ fn config() -> AppConfig {
         archive_enabled: false,
         archive_started_at: Some("2026-11-20T00:00:00Z".into()),
         run_in_background: true,
+        generation_timeout_seconds: 300,
     }
 }
 
@@ -326,7 +336,9 @@ fn config_export_omits_device_secrets_and_old_import_preserves_theme() {
     let root = fixture();
     let vault = Vault::open(root.path()).unwrap();
     let path = root.path().join("config.json");
-    export_config(&path, &config(), &ThemeConfig::default()).unwrap();
+    let mut exported = config();
+    exported.chat.reasoning_effort = ReasoningEffort::High;
+    export_config(&path, &exported, &ThemeConfig::default()).unwrap();
     let raw = fs::read_to_string(&path).unwrap();
     for excluded in [
         "hasApiKey",
@@ -339,6 +351,10 @@ fn config_export_omits_device_secrets_and_old_import_preserves_theme() {
         assert!(!raw.contains(excluded));
     }
     let mut packet: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(packet["config"]["chat"]["reasoningEffort"], "high");
+    assert!(packet["config"]["embedding"]
+        .get("reasoningEffort")
+        .is_none());
     packet["config"].as_object_mut().unwrap().remove("theme");
     packet["config"]["chat"]["model"] = json!("gpt-6.1-sol");
     fs::write(&path, packet.to_string()).unwrap();
@@ -350,10 +366,15 @@ fn config_export_omits_device_secrets_and_old_import_preserves_theme() {
         .rows
         .iter()
         .any(|row| row.label == "聊天模型" && row.changed));
+    assert!(review
+        .rows
+        .iter()
+        .any(|row| row.label == "聊天思考强度" && row.changed && row.after == "高"));
     let PreparedImport::Config(incoming) = state.take(&review.token, &vault.root).unwrap() else {
         panic!("config expected")
     };
     assert!(incoming.theme.is_none());
+    assert_eq!(incoming.chat.reasoning_effort, ReasoningEffort::High);
     packet["config"]["chat"]["apiKey"] = json!("should-not-import");
     fs::write(&path, packet.to_string()).unwrap();
     assert!(state

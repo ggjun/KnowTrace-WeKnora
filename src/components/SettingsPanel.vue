@@ -68,6 +68,7 @@ const draft = reactive({
   archiveSources: ['codex'] as ArchiveSource[],
   archiveEnabled: false,
   runInBackground: false,
+  generationTimeoutSeconds: 300,
   chatBackend: 'api' as ChatBackend,
   codexCliPath: '',
   codexCliModel: '',
@@ -85,6 +86,11 @@ function chooseTab(key: string) {
 const directoryError = ref('');
 const initial = ref('');
 const dirty = computed(() => initial.value !== '' && JSON.stringify(draft) !== initial.value);
+const generationTimeoutInvalid = computed(() =>
+  !Number.isInteger(draft.generationTimeoutSeconds)
+  || draft.generationTimeoutSeconds < 60
+  || draft.generationTimeoutSeconds > 1800,
+);
 const showSave = computed(() => ['models', 'mcp'].includes(tab.value) || dirty.value);
 
 function reset() {
@@ -97,6 +103,7 @@ function reset() {
   draft.archiveSources = [...(settings.archiveSources ?? ['codex'])];
   draft.archiveEnabled = settings.archiveEnabled;
   draft.runInBackground = settings.runInBackground;
+  draft.generationTimeoutSeconds = settings.generationTimeoutSeconds ?? 300;
   draft.chatBackend = settings.chatBackend ?? 'api';
   draft.codexCliPath = settings.codexCliPath ?? '';
   draft.codexCliModel = settings.codexCliModel ?? '';
@@ -111,7 +118,7 @@ function reset() {
 watch(() => props.settings, reset, { immediate: true });
 
 function submit() {
-  if (props.saving || props.loading || props.transferring || !props.settings) return;
+  if (props.saving || props.loading || props.transferring || !props.settings || generationTimeoutInvalid.value) return;
   emit('save', {
     chat: serviceInput(draft.chat, props.settings.chat),
     embedding: serviceInput(draft.embedding, props.settings.embedding),
@@ -120,6 +127,7 @@ function submit() {
     archiveSources: [...draft.archiveSources],
     archiveEnabled: draft.archiveEnabled,
     runInBackground: draft.runInBackground,
+    generationTimeoutSeconds: draft.generationTimeoutSeconds,
     chatBackend: draft.chatBackend,
     codexCliPath: draft.codexCliPath,
     codexCliModel: draft.codexCliModel,
@@ -185,7 +193,7 @@ defineExpose({ dirty, submit, reset, chooseTab });
           class="button primary"
           :class="{ 'settings-save-placeholder': !showSave }"
           :aria-hidden="!showSave"
-          :disabled="!showSave || saving || loading || transferring || !settings"
+          :disabled="!showSave || saving || loading || transferring || !settings || generationTimeoutInvalid"
           data-testid="save-settings"
           @click="submit"
         >
@@ -234,6 +242,18 @@ defineExpose({ dirty, submit, reset, chooseTab });
     </div>
     <p v-else-if="tab === 'models' && loadError" class="inline-error" role="alert">{{ loadError }}</p>
     <p v-else-if="tab === 'models'" class="settings-empty">正在读取模型配置…</p>
+    <section v-show="tab === 'models' && settings" class="generation-timeout" aria-labelledby="generation-timeout-title">
+      <div>
+        <h2 id="generation-timeout-title">知识生成的单次模型时限</h2>
+        <p>当前设置为 {{ draft.generationTimeoutSeconds }} 秒。此设置限制单次模型请求，跨项目生成或续写时，整批处理可以更久。</p>
+        <p>请求超时后，可减少所选会话或调长时限，再重新生成。</p>
+        <p v-if="generationTimeoutInvalid" class="inline-error" role="alert">请输入 60 至 1800 之间的整数秒数。</p>
+      </div>
+      <label for="generation-timeout-seconds">秒</label>
+      <input id="generation-timeout-seconds" v-model.number="draft.generationTimeoutSeconds" type="number"
+        min="60" max="1800" step="30" :disabled="saving || loading"
+        :aria-invalid="draft.generationTimeoutSeconds < 60 || draft.generationTimeoutSeconds > 1800">
+    </section>
 
     <section v-show="tab === 'library'" class="settings-content-grid" data-testid="library-settings">
       <div class="settings-main-panel">
@@ -339,6 +359,14 @@ defineExpose({ dirty, submit, reset, chooseTab });
 
 <style scoped>
 .integration-settings { scrollbar-gutter: stable; }
+.generation-timeout {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto 150px; align-items: center; gap: 12px;
+  max-width: 1100px; margin-top: 22px; padding: 16px 18px; border: 1px solid var(--line);
+  border-radius: var(--radius-shell); background: var(--panel, var(--bg));
+}
+.generation-timeout h2 { margin-bottom: 6px; font-size: 14px; }
+.generation-timeout p { margin-top: 4px; color: var(--muted); font-size: var(--font-size-label); line-height: 1.55; }
+.generation-timeout input { width: 100%; min-height: 38px; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-control); }
 .settings-save { position: relative; }
 .settings-save .button { min-inline-size: 118px; }
 .settings-save-placeholder { visibility: hidden; }
@@ -353,4 +381,5 @@ defineExpose({ dirty, submit, reset, chooseTab });
 .file-check-list { margin: 12px 0 0; padding: 0; list-style: none; color: var(--warning); font-size: var(--font-size-label); line-height: 1.65; overflow-wrap: anywhere; }
 .file-check-list li { padding: 8px 0; border-top: 1px solid var(--line); }
 .mcp-archive-start { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--font-size-label); }
+@media (max-width: 540px) { .generation-timeout { grid-template-columns: auto minmax(0, 1fr); } .generation-timeout > div { grid-column: 1 / -1; } }
 </style>

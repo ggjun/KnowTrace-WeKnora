@@ -8,38 +8,74 @@ mod harness;
 fn external_session_usage_scans_filters_and_replays_without_duplicates() {
     let root = tempfile::tempdir().unwrap();
     let mut dirs = roots(root.path());
-    for (client, id) in [("antigravity-cli", "12345678-1234-1234-1234-000000000001"), ("antigravity-app", "12345678-1234-1234-1234-000000000002")] {
+    for (client, id) in [
+        ("antigravity-cli", "12345678-1234-1234-1234-000000000001"),
+        ("antigravity-app", "12345678-1234-1234-1234-000000000002"),
+    ] {
         let path = root.path().join(client);
         crate::antigravity_sessions::fixture(&path, id, root.path().to_str().unwrap());
-        dirs.external.insert(client.into(), path.display().to_string());
+        dirs.external
+            .insert(client.into(), path.display().to_string());
     }
     let gemini = root.path().join("gemini");
     let project = gemini.join("tmp/project");
     std::fs::create_dir_all(project.join("chats")).unwrap();
-    std::fs::write(project.join(".project_root"), root.path().display().to_string()).unwrap();
+    std::fs::write(
+        project.join(".project_root"),
+        root.path().display().to_string(),
+    )
+    .unwrap();
     std::fs::write(project.join("chats/session.jsonl"), concat!(
         "{\"sessionId\":\"one\"}\n", "{\"id\":\"a\",\"type\":\"user\"}\n",
         "{\"id\":\"b\",\"type\":\"gemini\",\"timestamp\":\"2026-12-04T15:20:00Z\",\"model\":\"gemini-2.5-pro\",\"tokens\":{\"input\":30,\"output\":10,\"cached\":4,\"thoughts\":2}}\n"
     )).unwrap();
-    dirs.external.insert("gemini".into(), gemini.display().to_string());
+    dirs.external
+        .insert("gemini".into(), gemini.display().to_string());
     let minimax = root.path().join("runtime-state.sqlite");
     let db = rusqlite::Connection::open(&minimax).unwrap();
     db.execute_batch("CREATE TABLE local_runtime_sessions(session_id,title,parent_session_id,project_workspace_dir,workspace_dir);
         CREATE TABLE local_runtime_token_usage(session_id,id,turn_id,model,ts,input_tokens,cache_read_tokens,cache_write_tokens,output_tokens,reasoning_tokens);
         INSERT INTO local_runtime_sessions VALUES('mini','Test','','','');
         INSERT INTO local_runtime_token_usage VALUES('mini',1,'turn','minimax/MiniMax-M4',1796397600000,40,8,2,30,6);").unwrap();
-    dirs.external.insert("minimax".into(), minimax.display().to_string());
+    dirs.external
+        .insert("minimax".into(), minimax.display().to_string());
     let mut store = Store::open(&root.path().join("usage.sqlite")).unwrap();
-    for full in [false, false, true] { assert!(store.scan_sources(&dirs, full, |_, _| {}).unwrap().is_empty()); }
-    let mut filter = Filters { source: String::new(), harness_source: String::new(), client: None, start: 0, end: i64::MAX,
-        project: None, model: None, role: None, buckets: vec![] };
+    for full in [false, false, true] {
+        assert!(store
+            .scan_sources(&dirs, full, |_, _| {})
+            .unwrap()
+            .is_empty());
+    }
+    let mut filter = Filters {
+        source: String::new(),
+        harness_source: String::new(),
+        client: None,
+        start: 0,
+        end: i64::MAX,
+        project: None,
+        model: None,
+        role: None,
+        buckets: vec![],
+    };
     assert_eq!(store.sessions(&filter, 0, "recent").unwrap().total, 4);
-    for (client, input, output) in [("minimax",50,30),("gemini",30,12),("antigravity-cli",60,20),("antigravity-app",60,20)] {
+    for (client, input, output) in [
+        ("minimax", 50, 30),
+        ("gemini", 30, 12),
+        ("antigravity-cli", 60, 20),
+        ("antigravity-app", 60, 20),
+    ] {
         filter.client = Some(client.into());
         let listing = store.sessions(&filter, 0, "recent").unwrap();
         assert_eq!(listing.total, 1);
         let session = &listing.items[0];
-        assert_eq!((session.summary.input, session.summary.output, session.summary.records), (input, output, 1));
+        assert_eq!(
+            (
+                session.summary.input,
+                session.summary.output,
+                session.summary.records
+            ),
+            (input, output, 1)
+        );
     }
 }
 use std::{fs, io::Write};
@@ -181,7 +217,10 @@ fn codex_surface_filters_keep_one_copy_of_each_session() {
         event["payload"]["originator"] = json!(originator);
         event["payload"]["source"] = json!("vscode");
         let usage = tokens(100, 25, 20);
-        write(&home.join(format!("sessions/{id}.jsonl")), &[event, context("model-a", 1), count(usage.clone(), usage, 2)]);
+        write(
+            &home.join(format!("sessions/{id}.jsonl")),
+            &[event, context("model-a", 1), count(usage.clone(), usage, 2)],
+        );
     }
     scan(&mut store, &home);
     let mut filter = filters(&home);

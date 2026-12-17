@@ -484,12 +484,19 @@ fn repository_remote_edit_preserves_memories_files_and_rebuilds() {
     let other = add_repository(&mut vault, "other");
     let subfolder = project.path().join("src");
     fs::create_dir(&subfolder).unwrap();
-    assert!(vault.link_repository_checkout(&other.id, subfolder.to_str().unwrap()).is_err());
-    let linked = vault.link_repository_checkout(&previous.id, subfolder.to_str().unwrap()).unwrap();
+    assert!(vault
+        .link_repository_checkout(&other.id, subfolder.to_str().unwrap())
+        .is_err());
+    let linked = vault
+        .link_repository_checkout(&previous.id, subfolder.to_str().unwrap())
+        .unwrap();
     let checkout_root = project.path().canonicalize().unwrap();
     assert_eq!(linked.root.as_deref(), checkout_root.to_str());
     vault.refresh().unwrap();
-    assert_eq!(vault.repositories[&previous.id].root.as_deref(), checkout_root.to_str());
+    assert_eq!(
+        vault.repositories[&previous.id].root.as_deref(),
+        checkout_root.to_str()
+    );
     let record = vault
         .save(new_memory(&previous, "设计依据", "## 结论\n保留设计。\n"))
         .unwrap();
@@ -1482,116 +1489,332 @@ fn folder_repository_keeps_id_when_root_changes_and_reopens() {
     fs::create_dir_all(&first).unwrap();
     fs::create_dir_all(&second).unwrap();
     let mut vault = Vault::open(&vault_path).unwrap();
-    let original = vault.ensure_folder_repository("folder-123", first.to_str().unwrap()).unwrap();
-    let moved = vault.ensure_folder_repository("folder-123", second.to_str().unwrap()).unwrap();
+    let original = vault
+        .ensure_folder_repository("folder-123", first.to_str().unwrap())
+        .unwrap();
+    let moved = vault
+        .ensure_folder_repository("folder-123", second.to_str().unwrap())
+        .unwrap();
     assert_eq!(original.id, moved.id);
     drop(vault);
     let vault = Vault::open(&vault_path).unwrap();
-    let actual = vault.workspace().unwrap().repositories.into_iter().find(|r| r.id == "folder-123").unwrap();
+    let actual = vault
+        .workspace()
+        .unwrap()
+        .repositories
+        .into_iter()
+        .find(|r| r.id == "folder-123")
+        .unwrap();
     assert_eq!(actual.basis, "folder");
-    assert_eq!(actual.root.as_deref(), Some(second.canonicalize().unwrap().to_str().unwrap()));
+    assert_eq!(
+        actual.root.as_deref(),
+        Some(second.canonicalize().unwrap().to_str().unwrap())
+    );
     assert!(actual.remote.is_empty());
 }
 
 #[test]
 fn repository_remote_change_migrates_topics_and_drafts() {
-    let root = fixture(); let mut vault = Vault::open(root.path()).unwrap();
-    let source = add_repository(&mut vault, "topic-repo"); let other = add_repository(&mut vault, "other-topic-repo");
-    let a = vault.save(new_memory(&source, "第一事项", "第一事实")).unwrap();
-    let b = vault.save(new_memory(&source, "第二事项", "第二事实")).unwrap();
-    let c = vault.save(new_memory(&other, "其他事项", "其他事实")).unwrap();
-    let topic = vault.save_topic(TopicInput { id:None, repository_id:source.id.clone(), title:"原主题".into(), content:"主题结论".into(), memory_ids:vec![a.summary.id.clone()], revision:None }).unwrap();
-    let other_topic = vault.save_topic(TopicInput { id:None, repository_id:other.id.clone(), title:"其他主题".into(), content:"其他结论".into(), memory_ids:vec![c.summary.id], revision:None }).unwrap();
+    let root = fixture();
+    let mut vault = Vault::open(root.path()).unwrap();
+    let source = add_repository(&mut vault, "topic-repo");
+    let other = add_repository(&mut vault, "other-topic-repo");
+    let a = vault
+        .save(new_memory(&source, "第一事项", "第一事实"))
+        .unwrap();
+    let b = vault
+        .save(new_memory(&source, "第二事项", "第二事实"))
+        .unwrap();
+    let c = vault
+        .save(new_memory(&other, "其他事项", "其他事实"))
+        .unwrap();
+    let topic = vault
+        .save_topic(TopicInput {
+            id: None,
+            repository_id: source.id.clone(),
+            title: "原主题".into(),
+            content: "主题结论".into(),
+            memory_ids: vec![a.summary.id.clone()],
+            revision: None,
+        })
+        .unwrap();
+    let other_topic = vault
+        .save_topic(TopicInput {
+            id: None,
+            repository_id: other.id.clone(),
+            title: "其他主题".into(),
+            content: "其他结论".into(),
+            memory_ids: vec![c.summary.id],
+            revision: None,
+        })
+        .unwrap();
     let task = vault.prepare_topic_task(&topic.id).unwrap();
     vault.claim_topic_task(&task.id, "codex", false).unwrap();
-    let draft = vault.propose_topic_draft(TopicDraftInput { repository_id:source.id.clone(), title:"待审草稿".into(), content:"草稿内容".into(), memory_ids:vec![a.summary.id,b.summary.id] }).unwrap();
-    let changed = vault.update_repository(&source.id, RepositoryInput {name:"改名仓库".into(),remote:"https://github.com/example/changed-topic.git".into()}).unwrap();
+    let draft = vault
+        .propose_topic_draft(TopicDraftInput {
+            repository_id: source.id.clone(),
+            title: "待审草稿".into(),
+            content: "草稿内容".into(),
+            memory_ids: vec![a.summary.id, b.summary.id],
+        })
+        .unwrap();
+    let changed = vault
+        .update_repository(
+            &source.id,
+            RepositoryInput {
+                name: "改名仓库".into(),
+                remote: "https://github.com/example/changed-topic.git".into(),
+            },
+        )
+        .unwrap();
     assert_ne!(changed.id, source.id);
     assert_eq!(vault.topics(Some(&changed.id)).unwrap()[0].id, topic.id);
     assert!(vault.topics(Some(&source.id)).unwrap().is_empty());
-    assert_eq!(vault.topic_draft(&draft.id).unwrap().repository_id, changed.id);
+    assert_eq!(
+        vault.topic_draft(&draft.id).unwrap().repository_id,
+        changed.id
+    );
     assert_eq!(vault.topics(Some(&other.id)).unwrap()[0].id, other_topic.id);
     drop(vault);
     let mut vault = Vault::open(root.path()).unwrap();
     assert_eq!(vault.topic(&topic.id).unwrap().repository_id, changed.id);
     assert!(!vault.topic(&topic.id).unwrap().stale);
-    assert_eq!(vault.topic_drafts(Some(&changed.id)).unwrap()[0].id, draft.id);
-    assert_eq!(vault.submit_topic_task(&task.id, "codex", "整理后结论").unwrap().status, "review");
-    assert_eq!(vault.apply_topic_draft(&draft.id).unwrap().repository_id, changed.id);
+    assert_eq!(
+        vault.topic_drafts(Some(&changed.id)).unwrap()[0].id,
+        draft.id
+    );
+    assert_eq!(
+        vault
+            .submit_topic_task(&task.id, "codex", "整理后结论")
+            .unwrap()
+            .status,
+        "review"
+    );
+    assert_eq!(
+        vault.apply_topic_draft(&draft.id).unwrap().repository_id,
+        changed.id
+    );
 }
 
 #[test]
 fn deleting_repository_moves_topics_to_recoverable_trash_and_cleans_only_its_records() {
-    let root = fixture(); let mut vault = Vault::open(root.path()).unwrap();
-    let source = add_repository(&mut vault, "delete-topic"); let other = add_repository(&mut vault, "keep-topic");
-    let a = vault.save(new_memory(&source, "第一事项", "第一事实")).unwrap();
-    let b = vault.save(new_memory(&source, "第二事项", "第二事实")).unwrap();
-    let c = vault.save(new_memory(&other, "其他事项", "其他事实")).unwrap();
-    let d = vault.save(new_memory(&other, "其他第二事项", "其他事实")).unwrap();
-    let original_a = PathBuf::from(&a.summary.path); let original_b = PathBuf::from(&b.summary.path);
-    let topic = vault.save_topic(TopicInput { id:None, repository_id:source.id.clone(), title:"要回收的主题".into(), content:"主题正文".into(), memory_ids:vec![a.summary.id.clone()], revision:None }).unwrap();
-    let other_topic = vault.save_topic(TopicInput { id:None, repository_id:other.id.clone(), title:"保留主题".into(), content:"保留正文".into(), memory_ids:vec![c.summary.id.clone()], revision:None }).unwrap();
+    let root = fixture();
+    let mut vault = Vault::open(root.path()).unwrap();
+    let source = add_repository(&mut vault, "delete-topic");
+    let other = add_repository(&mut vault, "keep-topic");
+    let a = vault
+        .save(new_memory(&source, "第一事项", "第一事实"))
+        .unwrap();
+    let b = vault
+        .save(new_memory(&source, "第二事项", "第二事实"))
+        .unwrap();
+    let c = vault
+        .save(new_memory(&other, "其他事项", "其他事实"))
+        .unwrap();
+    let d = vault
+        .save(new_memory(&other, "其他第二事项", "其他事实"))
+        .unwrap();
+    let original_a = PathBuf::from(&a.summary.path);
+    let original_b = PathBuf::from(&b.summary.path);
+    let topic = vault
+        .save_topic(TopicInput {
+            id: None,
+            repository_id: source.id.clone(),
+            title: "要回收的主题".into(),
+            content: "主题正文".into(),
+            memory_ids: vec![a.summary.id.clone()],
+            revision: None,
+        })
+        .unwrap();
+    let other_topic = vault
+        .save_topic(TopicInput {
+            id: None,
+            repository_id: other.id.clone(),
+            title: "保留主题".into(),
+            content: "保留正文".into(),
+            memory_ids: vec![c.summary.id.clone()],
+            revision: None,
+        })
+        .unwrap();
     let other_task = vault.prepare_topic_task(&other_topic.id).unwrap();
-    let other_draft = vault.propose_topic_draft(TopicDraftInput {repository_id:other.id.clone(),title:"保留草稿".into(),content:"保留草稿正文".into(),memory_ids:vec![c.summary.id,d.summary.id]}).unwrap();
+    let other_draft = vault
+        .propose_topic_draft(TopicDraftInput {
+            repository_id: other.id.clone(),
+            title: "保留草稿".into(),
+            content: "保留草稿正文".into(),
+            memory_ids: vec![c.summary.id, d.summary.id],
+        })
+        .unwrap();
     let task = vault.prepare_topic_task(&topic.id).unwrap();
-    vault.claim_topic_task(&task.id,"codex",false).unwrap(); vault.issue_topic_claim_receipt(&task.id).unwrap();
-    let draft = vault.propose_topic_draft(TopicDraftInput {repository_id:source.id.clone(),title:"草稿".into(),content:"草稿正文".into(),memory_ids:vec![a.summary.id,b.summary.id]}).unwrap();
-    let topic_file = root.path().join(".aimemory/topics").join(format!("{}.md",topic.id));
+    vault.claim_topic_task(&task.id, "codex", false).unwrap();
+    vault.issue_topic_claim_receipt(&task.id).unwrap();
+    let draft = vault
+        .propose_topic_draft(TopicDraftInput {
+            repository_id: source.id.clone(),
+            title: "草稿".into(),
+            content: "草稿正文".into(),
+            memory_ids: vec![a.summary.id, b.summary.id],
+        })
+        .unwrap();
+    let topic_file = root
+        .path()
+        .join(".aimemory/topics")
+        .join(format!("{}.md", topic.id));
     let expected = fs::read(&topic_file).unwrap();
     vault.delete_repository(&source.id).unwrap();
-    assert!(!topic_file.exists()); assert!(vault.topic(&topic.id).is_err()); assert!(vault.topic_task(&task.id).is_err()); assert!(vault.topic_draft(&draft.id).is_err());
-    let trash = fs::read_dir(root.path().join(".aimemory/trash")).unwrap().map(|entry| entry.unwrap().path()).find(|path| path.file_name().unwrap().to_string_lossy().starts_with(&source.id)).unwrap();
-    assert_eq!(fs::read(trash.join("topics").join(format!("{}.md", topic.id))).unwrap(), expected);
-    let backup: serde_json::Value = serde_json::from_slice(&fs::read(trash.join("topic-data.json")).unwrap()).unwrap();
+    assert!(!topic_file.exists());
+    assert!(vault.topic(&topic.id).is_err());
+    assert!(vault.topic_task(&task.id).is_err());
+    assert!(vault.topic_draft(&draft.id).is_err());
+    let trash = fs::read_dir(root.path().join(".aimemory/trash"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(&source.id)
+        })
+        .unwrap();
+    assert_eq!(
+        fs::read(trash.join("topics").join(format!("{}.md", topic.id))).unwrap(),
+        expected
+    );
+    let backup: serde_json::Value =
+        serde_json::from_slice(&fs::read(trash.join("topic-data.json")).unwrap()).unwrap();
     assert_eq!(backup["drafts"][0]["content"], "草稿正文");
     assert_eq!(backup["tasks"][0]["id"], task.id);
     assert_eq!(backup["claims"][0]["task_id"], task.id);
     assert_eq!(backup["members"][0]["topic_id"], topic.id);
-    vault.refresh().unwrap(); vault.rebuild().unwrap(); drop(vault);
+    vault.refresh().unwrap();
+    vault.rebuild().unwrap();
+    drop(vault);
     let mut vault = Vault::open(root.path()).unwrap();
-    assert!(vault.topic(&topic.id).is_err()); assert_eq!(vault.topic(&other_topic.id).unwrap().title,"保留主题");
-    assert_eq!(vault.topic_task(&other_task.id).unwrap().topic_id, other_topic.id);
-    assert_eq!(vault.topic_draft(&other_draft.id).unwrap().title, "保留草稿");
-    vault.add_repository(RepositoryInput {name:source.name.clone(),remote:source.remote.clone()}).unwrap();
+    assert!(vault.topic(&topic.id).is_err());
+    assert_eq!(vault.topic(&other_topic.id).unwrap().title, "保留主题");
+    assert_eq!(
+        vault.topic_task(&other_task.id).unwrap().topic_id,
+        other_topic.id
+    );
+    assert_eq!(
+        vault.topic_draft(&other_draft.id).unwrap().title,
+        "保留草稿"
+    );
+    vault
+        .add_repository(RepositoryInput {
+            name: source.name.clone(),
+            remote: source.remote.clone(),
+        })
+        .unwrap();
     for path in [&original_a, &original_b] {
-        let relative = path.strip_prefix(root.path().canonicalize().unwrap()).unwrap();
+        let relative = path
+            .strip_prefix(root.path().canonicalize().unwrap())
+            .unwrap();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::copy(trash.join("memories").join(relative), path).unwrap();
     }
-    fs::copy(trash.join("topics").join(format!("{}.md", topic.id)), &topic_file).unwrap();
+    fs::copy(
+        trash.join("topics").join(format!("{}.md", topic.id)),
+        &topic_file,
+    )
+    .unwrap();
     vault.refresh().unwrap();
     assert_eq!(vault.topic(&topic.id).unwrap().content, "主题正文");
 }
 
 #[test]
 fn repository_remote_change_does_not_clear_existing_topic_or_draft_conflicts() {
-    let root = fixture(); let mut vault = Vault::open(root.path()).unwrap();
+    let root = fixture();
+    let mut vault = Vault::open(root.path()).unwrap();
     let repo = add_repository(&mut vault, "stale-topic");
     let a = vault.save(new_memory(&repo, "事项一", "旧结论")).unwrap();
     let b = vault.save(new_memory(&repo, "事项二", "其他结论")).unwrap();
-    let topic = vault.save_topic(TopicInput {id:None,repository_id:repo.id.clone(),title:"主题".into(),content:"旧主题".into(),memory_ids:vec![a.summary.id.clone()],revision:None}).unwrap();
+    let topic = vault
+        .save_topic(TopicInput {
+            id: None,
+            repository_id: repo.id.clone(),
+            title: "主题".into(),
+            content: "旧主题".into(),
+            memory_ids: vec![a.summary.id.clone()],
+            revision: None,
+        })
+        .unwrap();
     let task = vault.prepare_topic_task(&topic.id).unwrap();
     vault.claim_topic_task(&task.id, "codex", false).unwrap();
-    let draft = vault.propose_topic_draft(TopicDraftInput {repository_id:repo.id.clone(),title:"草稿".into(),content:"草稿内容".into(),memory_ids:vec![a.summary.id.clone(),b.summary.id]}).unwrap();
-    let mut edit = new_memory(&repo, "事项一", "人工新结论"); edit.id=Some(a.summary.id); edit.revision=Some(a.revision);
-    vault.save(edit).unwrap(); assert!(vault.topic(&topic.id).unwrap().stale);
-    let changed = vault.update_repository(&repo.id, RepositoryInput {name:"新仓库".into(),remote:"https://github.com/example/stale-new.git".into()}).unwrap();
+    let draft = vault
+        .propose_topic_draft(TopicDraftInput {
+            repository_id: repo.id.clone(),
+            title: "草稿".into(),
+            content: "草稿内容".into(),
+            memory_ids: vec![a.summary.id.clone(), b.summary.id],
+        })
+        .unwrap();
+    let mut edit = new_memory(&repo, "事项一", "人工新结论");
+    edit.id = Some(a.summary.id);
+    edit.revision = Some(a.revision);
+    vault.save(edit).unwrap();
     assert!(vault.topic(&topic.id).unwrap().stale);
-    assert_eq!(vault.topic_draft(&draft.id).unwrap().repository_id, changed.id);
-    assert!(vault.apply_topic_draft(&draft.id).unwrap_err().contains("来源已变更"));
-    assert!(vault.submit_topic_task(&task.id, "codex", "新建议").is_err());
+    let changed = vault
+        .update_repository(
+            &repo.id,
+            RepositoryInput {
+                name: "新仓库".into(),
+                remote: "https://github.com/example/stale-new.git".into(),
+            },
+        )
+        .unwrap();
+    assert!(vault.topic(&topic.id).unwrap().stale);
+    assert_eq!(
+        vault.topic_draft(&draft.id).unwrap().repository_id,
+        changed.id
+    );
+    assert!(vault
+        .apply_topic_draft(&draft.id)
+        .unwrap_err()
+        .contains("来源已变更"));
+    assert!(vault
+        .submit_topic_task(&task.id, "codex", "新建议")
+        .is_err());
 }
 
 #[test]
 fn repository_name_change_keeps_topic_and_draft_revisions_current() {
-    let root = fixture(); let mut vault = Vault::open(root.path()).unwrap();
+    let root = fixture();
+    let mut vault = Vault::open(root.path()).unwrap();
     let repo = add_repository(&mut vault, "rename-topic");
     let a = vault.save(new_memory(&repo, "事项一", "结论一")).unwrap();
     let b = vault.save(new_memory(&repo, "事项二", "结论二")).unwrap();
-    let topic = vault.save_topic(TopicInput {id:None,repository_id:repo.id.clone(),title:"主题".into(),content:"主题正文".into(),memory_ids:vec![a.summary.id.clone()],revision:None}).unwrap();
-    let draft = vault.propose_topic_draft(TopicDraftInput {repository_id:repo.id.clone(),title:"草稿".into(),content:"草稿正文".into(),memory_ids:vec![a.summary.id,b.summary.id]}).unwrap();
-    let updated = vault.update_repository(&repo.id, RepositoryInput {name:"新名称".into(),remote:repo.remote}).unwrap();
+    let topic = vault
+        .save_topic(TopicInput {
+            id: None,
+            repository_id: repo.id.clone(),
+            title: "主题".into(),
+            content: "主题正文".into(),
+            memory_ids: vec![a.summary.id.clone()],
+            revision: None,
+        })
+        .unwrap();
+    let draft = vault
+        .propose_topic_draft(TopicDraftInput {
+            repository_id: repo.id.clone(),
+            title: "草稿".into(),
+            content: "草稿正文".into(),
+            memory_ids: vec![a.summary.id, b.summary.id],
+        })
+        .unwrap();
+    let updated = vault
+        .update_repository(
+            &repo.id,
+            RepositoryInput {
+                name: "新名称".into(),
+                remote: repo.remote,
+            },
+        )
+        .unwrap();
     assert_eq!(updated.id, repo.id);
     assert!(!vault.topic(&topic.id).unwrap().stale);
-    assert_eq!(vault.apply_topic_draft(&draft.id).unwrap().repository_id, repo.id);
+    assert_eq!(
+        vault.apply_topic_draft(&draft.id).unwrap().repository_id,
+        repo.id
+    );
 }

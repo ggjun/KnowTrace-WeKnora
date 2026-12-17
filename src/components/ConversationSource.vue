@@ -53,13 +53,13 @@ defineExpose({ open });
     </header>
     <div class="details">
       <select v-if="sources.length > 1" aria-label="选择来源" :value="selected" @change="read(($event.target as HTMLSelectElement).value)">
-        <option v-for="entry in sources" :key="entry.id" :value="entry.id">{{ entry.title }}</option>
+        <option v-for="(entry, index) in sources" :key="entry.id" :value="entry.id">来源 {{ index + 1 }} · {{ entry.title }}</option>
       </select>
       <h3 v-else>{{ source?.title }}</h3>
       <p>{{ client }} · {{ source?.turnCount }} 轮 {{ source?.project }}</p>
     </div>
     <div v-if="error" role="alert" class="wk-alert">{{ error }}</div>
-    <div v-else-if="!result" class="wk-empty">正在读取对话原文…</div>
+    <div v-else-if="!result" class="wk-empty">正在读取会话原文…</div>
     <template v-else-if="source">
       <p v-if="result.session.turnCount < source.turnCount" class="wk-alert">原始会话已变化，部分轮次可能缺失。</p>
       <article v-for="(turn, index) in result.turns.slice(0, source.turnCount)" :key="index">

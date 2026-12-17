@@ -1,5 +1,5 @@
-mod harness_parser;
 mod external;
+mod harness_parser;
 mod parser;
 mod store;
 #[cfg(test)]
@@ -360,9 +360,18 @@ fn directories(state: &crate::AppState) -> Result<Directories, String> {
         external: [
             ("minimax", crate::external_sessions::minimax_database().ok()),
             ("gemini", crate::gemini_cli::settings_dir().ok()),
-            (crate::antigravity_sessions::CLI, crate::antigravity_sessions::directory(crate::antigravity_sessions::CLI)),
-            (crate::antigravity_sessions::APP, crate::antigravity_sessions::directory(crate::antigravity_sessions::APP)),
-        ].into_iter().filter_map(|(source, path)| Some((source.into(), path?.display().to_string()))).collect(),
+            (
+                crate::antigravity_sessions::CLI,
+                crate::antigravity_sessions::directory(crate::antigravity_sessions::CLI),
+            ),
+            (
+                crate::antigravity_sessions::APP,
+                crate::antigravity_sessions::directory(crate::antigravity_sessions::APP),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(source, path)| Some((source.into(), path?.display().to_string())))
+        .collect(),
     })
 }
 
@@ -572,7 +581,11 @@ fn write_csv(records: Vec<UsageRecord>, path: &Path) -> Result<(), String> {
 
 fn validate_client(client: Option<&str>) -> Result<(), String> {
     match client {
-        None | Some("codex" | "codex-cli" | "codex-app" | "harness" | "minimax" | "gemini" | "antigravity-cli" | "antigravity-app") => Ok(()),
+        None
+        | Some(
+            "codex" | "codex-cli" | "codex-app" | "harness" | "minimax" | "gemini"
+            | "antigravity-cli" | "antigravity-app",
+        ) => Ok(()),
         _ => Err("无效的用量来源".into()),
     }
 }

@@ -186,10 +186,23 @@ impl Pipeline {
         self.source_cursors("harness_cursors")
     }
 
-    pub fn claim_codex_cursors(&self) -> Result<BTreeMap<PathBuf, RolloutCursor>, String> { self.source_cursors("claim_codex_cursors") }
-    pub fn claim_harness_cursors(&self) -> Result<BTreeMap<PathBuf, HarnessCursor>, String> { self.source_cursors("claim_harness_cursors") }
-    pub fn save_claim_cursor<T: Serialize>(&self, harness: bool, path: &Path, cursor: &T) -> Result<(), String> {
-        let table = if harness { "claim_harness_cursors" } else { "claim_codex_cursors" };
+    pub fn claim_codex_cursors(&self) -> Result<BTreeMap<PathBuf, RolloutCursor>, String> {
+        self.source_cursors("claim_codex_cursors")
+    }
+    pub fn claim_harness_cursors(&self) -> Result<BTreeMap<PathBuf, HarnessCursor>, String> {
+        self.source_cursors("claim_harness_cursors")
+    }
+    pub fn save_claim_cursor<T: Serialize>(
+        &self,
+        harness: bool,
+        path: &Path,
+        cursor: &T,
+    ) -> Result<(), String> {
+        let table = if harness {
+            "claim_harness_cursors"
+        } else {
+            "claim_codex_cursors"
+        };
         self.db.execute(&format!("INSERT INTO {table} VALUES(?1,?2) ON CONFLICT(path) DO UPDATE SET value=excluded.value"), params![path.display().to_string(), serde_json::to_string(cursor).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -275,31 +288,55 @@ impl Pipeline {
 
     pub fn submit_memory(&self, cwd: &str, memories: &[ExtractedMemory]) -> Result<String, String> {
         let receipt = uuid::Uuid::new_v4().to_string();
-        self.db.execute("INSERT INTO archive_submissions VALUES(?1,?2,?3,?4)",
-            params![receipt, cwd, serde_json::to_string(memories).map_err(|e| e.to_string())?, chrono::Utc::now().to_rfc3339()])
+        self.db
+            .execute(
+                "INSERT INTO archive_submissions VALUES(?1,?2,?3,?4)",
+                params![
+                    receipt,
+                    cwd,
+                    serde_json::to_string(memories).map_err(|e| e.to_string())?,
+                    chrono::Utc::now().to_rfc3339()
+                ],
+            )
             .map_err(|e| e.to_string())?;
         Ok(receipt)
     }
 
     fn submitted_extraction(&self, turn: &CodexTurn) -> Result<Option<ChatExtraction>, String> {
-        let Some(receipt) = &turn.submission_receipt else { return Ok(None) };
+        let Some(receipt) = &turn.submission_receipt else {
+            return Ok(None);
+        };
         let submitted: Option<(String, String)> = self.db.query_row(
             "SELECT cwd,memories FROM archive_submissions WHERE receipt=?1 AND NOT EXISTS (SELECT 1 FROM archive_submission_adoptions WHERE receipt=?1 AND source_id<>?2)", params![receipt, turn.source_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional().map_err(|e| e.to_string())?;
-        let Some((cwd, json)) = submitted else { return Ok(None) };
-        match (Path::new(&cwd).canonicalize(), Path::new(&turn.cwd).canonicalize()) {
-            (Ok(submitted), Ok(actual)) if submitted == actual => {},
+        let Some((cwd, json)) = submitted else {
+            return Ok(None);
+        };
+        match (
+            Path::new(&cwd).canonicalize(),
+            Path::new(&turn.cwd).canonicalize(),
+        ) {
+            (Ok(submitted), Ok(actual)) if submitted == actual => {}
             _ => return Ok(None),
         }
-        let mut memories: Vec<ExtractedMemory> = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-        let targets = memories.iter().filter_map(|memory| memory.target_id.as_deref()).collect();
+        let mut memories: Vec<ExtractedMemory> =
+            serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let targets = memories
+            .iter()
+            .filter_map(|memory| memory.target_id.as_deref())
+            .collect();
         let topics = self.archive_topics_with_targets(turn, &targets)?;
         crate::model_api::resolve_project_targets(&mut memories, turn, &topics, true);
         if crate::model_api::validate_memories(&memories, turn, &topics).is_err() {
             return Ok(None);
         }
-        Ok(Some(ChatExtraction { memories, usage: ApiUsage::default(), latency_ms: 0, input_truncated: false }))
+        Ok(Some(ChatExtraction {
+            memories,
+            usage: ApiUsage::default(),
+            latency_ms: 0,
+            input_truncated: false,
+        }))
     }
 
     pub fn ingest(
@@ -320,40 +357,106 @@ impl Pipeline {
         self.ingest_source(Some(("harness_cursors", path, cursor)), turns, None)
     }
 
-    pub fn ingest_folder<T: Serialize>(&mut self, harness: bool, path: &Path, cursor: &T, turns: &[CodexTurn], originals: &[CodexTurn]) -> Result<(), String> {
-        self.ingest_source(Some((if harness { "harness_cursors" } else { "cursors" }, path, cursor)), turns, Some(originals))
+    pub fn ingest_folder<T: Serialize>(
+        &mut self,
+        harness: bool,
+        path: &Path,
+        cursor: &T,
+        turns: &[CodexTurn],
+        originals: &[CodexTurn],
+    ) -> Result<(), String> {
+        self.ingest_source(
+            Some((
+                if harness {
+                    "harness_cursors"
+                } else {
+                    "cursors"
+                },
+                path,
+                cursor,
+            )),
+            turns,
+            Some(originals),
+        )
     }
 
     pub fn unassigned_turns(&self) -> Result<Vec<CodexTurn>, String> {
         let mut statement = self.db.prepare("SELECT u.original_turn_json FROM unassigned_turns u JOIN turns t ON t.source_id=u.source_id WHERE t.status='unassigned' ORDER BY t.completed_at,t.rowid").map_err(|e| e.to_string())?;
-        let rows = statement.query_map([], |row| row.get::<_, String>(0)).map_err(|e| e.to_string())?;
-        rows.map(|row| serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())).collect()
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.map(|row| {
+            serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+        })
+        .collect()
     }
 
     pub fn assign_folder_turn(&mut self, turn: &CodexTurn) -> Result<bool, String> {
-        if turn.repositories().is_empty() { return Ok(false); }
+        if turn.repositories().is_empty() {
+            return Ok(false);
+        }
         let submission = self.submitted_extraction(turn)?;
-        let extraction = submission.as_ref().map(serde_json::to_string).transpose().map_err(|e| e.to_string())?;
+        let extraction = submission
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let transaction = self.db.transaction().map_err(|e| e.to_string())?;
         let changed = transaction.execute("UPDATE turns SET repository=?2,turn_json=?3,status='pending',error=NULL,extraction=?4 WHERE source_id=?1 AND status='unassigned'", params![turn.source_id,turn.repository_name,serde_json::to_string(turn).map_err(|e| e.to_string())?,extraction]).map_err(|e| e.to_string())?;
         if changed > 0 {
             let adopted = if submission.is_some() {
-                transaction.execute("INSERT OR IGNORE INTO archive_submission_adoptions VALUES(?1,?2)", params![turn.submission_receipt,turn.source_id]).map_err(|e| e.to_string())? == 1
-            } else { false };
-            if adopted {
-                transaction.execute("INSERT OR IGNORE INTO meta VALUES(?1,'assistant')", [format!("archive_source:{}",turn.source_id)]).map_err(|e| e.to_string())?;
+                transaction
+                    .execute(
+                        "INSERT OR IGNORE INTO archive_submission_adoptions VALUES(?1,?2)",
+                        params![turn.submission_receipt, turn.source_id],
+                    )
+                    .map_err(|e| e.to_string())?
+                    == 1
             } else {
-                transaction.execute("UPDATE turns SET extraction=NULL WHERE source_id=?1", [&turn.source_id]).map_err(|e| e.to_string())?;
-                let reason = if turn.submission_receipt.is_some() { "invalid_submission" } else { "missing_submission" };
-                transaction.execute("INSERT OR IGNORE INTO meta VALUES(?1,?2)", params![format!("archive_fallback:{}",turn.source_id),reason]).map_err(|e| e.to_string())?;
+                false
+            };
+            if adopted {
+                transaction
+                    .execute(
+                        "INSERT OR IGNORE INTO meta VALUES(?1,'assistant')",
+                        [format!("archive_source:{}", turn.source_id)],
+                    )
+                    .map_err(|e| e.to_string())?;
+            } else {
+                transaction
+                    .execute(
+                        "UPDATE turns SET extraction=NULL WHERE source_id=?1",
+                        [&turn.source_id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                let reason = if turn.submission_receipt.is_some() {
+                    "invalid_submission"
+                } else {
+                    "missing_submission"
+                };
+                transaction
+                    .execute(
+                        "INSERT OR IGNORE INTO meta VALUES(?1,?2)",
+                        params![format!("archive_fallback:{}", turn.source_id), reason],
+                    )
+                    .map_err(|e| e.to_string())?;
             }
-            transaction.execute("DELETE FROM unassigned_turns WHERE source_id=?1", [&turn.source_id]).map_err(|e| e.to_string())?;
+            transaction
+                .execute(
+                    "DELETE FROM unassigned_turns WHERE source_id=?1",
+                    [&turn.source_id],
+                )
+                .map_err(|e| e.to_string())?;
         }
         transaction.commit().map_err(|e| e.to_string())?;
         Ok(changed > 0)
     }
 
-    pub fn ingest_external(&mut self, turns: &[CodexTurn], originals: Option<&[CodexTurn]>) -> Result<(), String> {
+    pub fn ingest_external(
+        &mut self,
+        turns: &[CodexTurn],
+        originals: Option<&[CodexTurn]>,
+    ) -> Result<(), String> {
         self.ingest_source::<()>(None, turns, originals)
     }
 
@@ -363,33 +466,83 @@ impl Pipeline {
         turns: &[CodexTurn],
         originals: Option<&[CodexTurn]>,
     ) -> Result<(), String> {
-        let submissions = turns.iter().map(|turn| self.submitted_extraction(turn)).collect::<Result<Vec<_>, _>>()?;
+        let submissions = turns
+            .iter()
+            .map(|turn| self.submitted_extraction(turn))
+            .collect::<Result<Vec<_>, _>>()?;
         let transaction = self.db.transaction().map_err(|e| e.to_string())?;
         for (index, (turn, submission)) in turns.iter().zip(submissions).enumerate() {
             let (status, error) = if turn.repositories().is_empty() && originals.is_some() {
-                ("unassigned", Some(format!("未匹配项目文件夹：{}，请在设置中添加项目根目录", turn.cwd)))
+                (
+                    "unassigned",
+                    Some(format!(
+                        "未匹配项目文件夹：{}，请在设置中添加项目根目录",
+                        turn.cwd
+                    )),
+                )
             } else if turn.repositories().is_empty() {
                 ("skipped", Some("该轮工作目录没有 Git 远程仓库".to_string()))
             } else {
                 ("pending", None)
             };
             let has_submission = submission.is_some();
-            let extraction = submission.map(|value| serde_json::to_string(&value)).transpose().map_err(|e| e.to_string())?;
+            let extraction = submission
+                .map(|value| serde_json::to_string(&value))
+                .transpose()
+                .map_err(|e| e.to_string())?;
             let inserted = transaction.execute("INSERT OR IGNORE INTO turns(source_id,repository,session_id,turn_id,completed_at,status,turn_json,error,extraction) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![turn.source_id,turn.repository_name,turn.session_id,turn.turn_id,turn.completed_at,status,serde_json::to_string(turn).map_err(|e| e.to_string())?,error,extraction]).map_err(|e| e.to_string())?;
             if inserted == 1 && status == "unassigned" {
-                transaction.execute("INSERT INTO unassigned_turns VALUES(?1,?2)", params![turn.source_id,serde_json::to_string(&originals.unwrap()[index]).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+                transaction
+                    .execute(
+                        "INSERT INTO unassigned_turns VALUES(?1,?2)",
+                        params![
+                            turn.source_id,
+                            serde_json::to_string(&originals.unwrap()[index])
+                                .map_err(|e| e.to_string())?
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
             }
             if inserted == 1 && !has_submission && status == "pending" {
-                let reason = if turn.submission_receipt.is_some() { "invalid_submission" } else { "missing_submission" };
-                transaction.execute("INSERT OR IGNORE INTO meta VALUES(?1,?2)", params![format!("archive_fallback:{}", turn.source_id), reason]).map_err(|e| e.to_string())?;
+                let reason = if turn.submission_receipt.is_some() {
+                    "invalid_submission"
+                } else {
+                    "missing_submission"
+                };
+                transaction
+                    .execute(
+                        "INSERT OR IGNORE INTO meta VALUES(?1,?2)",
+                        params![format!("archive_fallback:{}", turn.source_id), reason],
+                    )
+                    .map_err(|e| e.to_string())?;
             }
             if inserted == 1 && has_submission && status == "pending" {
-                let adopted = transaction.execute("INSERT OR IGNORE INTO archive_submission_adoptions VALUES(?1,?2)", params![turn.submission_receipt, turn.source_id]).map_err(|e| e.to_string())?;
+                let adopted = transaction
+                    .execute(
+                        "INSERT OR IGNORE INTO archive_submission_adoptions VALUES(?1,?2)",
+                        params![turn.submission_receipt, turn.source_id],
+                    )
+                    .map_err(|e| e.to_string())?;
                 if adopted == 1 {
-                    transaction.execute("INSERT OR IGNORE INTO meta VALUES(?1,'assistant')", [format!("archive_source:{}", turn.source_id)]).map_err(|e| e.to_string())?;
+                    transaction
+                        .execute(
+                            "INSERT OR IGNORE INTO meta VALUES(?1,'assistant')",
+                            [format!("archive_source:{}", turn.source_id)],
+                        )
+                        .map_err(|e| e.to_string())?;
                 } else {
-                    transaction.execute("UPDATE turns SET extraction=NULL WHERE source_id=?1", [&turn.source_id]).map_err(|e| e.to_string())?;
-                    transaction.execute("INSERT OR IGNORE INTO meta VALUES(?1,'invalid_submission')", [format!("archive_fallback:{}", turn.source_id)]).map_err(|e| e.to_string())?;
+                    transaction
+                        .execute(
+                            "UPDATE turns SET extraction=NULL WHERE source_id=?1",
+                            [&turn.source_id],
+                        )
+                        .map_err(|e| e.to_string())?;
+                    transaction
+                        .execute(
+                            "INSERT OR IGNORE INTO meta VALUES(?1,'invalid_submission')",
+                            [format!("archive_fallback:{}", turn.source_id)],
+                        )
+                        .map_err(|e| e.to_string())?;
                 }
             }
         }
@@ -408,8 +561,12 @@ impl Pipeline {
         let harness = clients.iter().any(|client| client == "harness");
         let minimax = clients.iter().any(|client| client == "minimax");
         let gemini = clients.iter().any(|client| client == "gemini");
-        let agy_cli = clients.iter().any(|client| client == crate::antigravity_sessions::CLI);
-        let agy_app = clients.iter().any(|client| client == crate::antigravity_sessions::APP);
+        let agy_cli = clients
+            .iter()
+            .any(|client| client == crate::antigravity_sessions::CLI);
+        let agy_app = clients
+            .iter()
+            .any(|client| client == crate::antigravity_sessions::APP);
         let codex_cli = shared_codex || clients.iter().any(|client| client == "codex-cli");
         let codex_app = shared_codex || clients.iter().any(|client| client == "codex-app");
         let json: Option<String> = self
@@ -426,7 +583,16 @@ impl Pipeline {
                WHEN json_extract(turn_json,'$.codexSurface') = 'app' THEN ?8
                ELSE ?1 END
              ORDER BY completed_at, rowid LIMIT 1",
-                params![codex_cli && codex_app, harness, minimax, gemini, agy_cli, agy_app, codex_cli, codex_app],
+                params![
+                    codex_cli && codex_app,
+                    harness,
+                    minimax,
+                    gemini,
+                    agy_cli,
+                    agy_app,
+                    codex_cli,
+                    codex_app
+                ],
                 |r| r.get(0),
             )
             .optional()
@@ -471,17 +637,8 @@ impl Pipeline {
             .map_err(|e| e.to_string())?;
         let mut candidates = Vec::new();
         for row in rows {
-            let (
-                id,
-                title,
-                summary,
-                tags,
-                markdown,
-                repository_id,
-                paths,
-                same_session,
-                forgotten,
-            ) = row.map_err(|e| e.to_string())?;
+            let (id, title, summary, tags, markdown, repository_id, paths, same_session, forgotten) =
+                row.map_err(|e| e.to_string())?;
             let code_paths: Vec<String> =
                 serde_json::from_str(&paths).map_err(|e| e.to_string())?;
             let repository = repositories
@@ -544,7 +701,9 @@ impl Pipeline {
             }
         }
         for (topic, _, _) in candidates {
-            if targets.contains(topic.id.as_str()) && !topics.iter().any(|existing| existing.id == topic.id) {
+            if targets.contains(topic.id.as_str())
+                && !topics.iter().any(|existing| existing.id == topic.id)
+            {
                 topics.push(topic);
             }
         }
@@ -553,7 +712,9 @@ impl Pipeline {
 
     pub fn mark_extracting(&self, source_id: &str) -> Result<(), String> {
         let changed = self.db.execute("UPDATE turns SET status='extracting',error=NULL,usage_incomplete=1 WHERE source_id=?1 AND status IN ('pending','cli_extracting') AND extraction IS NULL", [source_id]).map_err(|e| e.to_string())?;
-        if changed == 0 { return Err("归档轮次已被处理或领取".into()); }
+        if changed == 0 {
+            return Err("归档轮次已被处理或领取".into());
+        }
         Ok(())
     }
 
@@ -564,11 +725,26 @@ impl Pipeline {
 
     pub fn record_test_usage(&self, kind: &str, usage: Option<&ApiUsage>) -> Result<(), String> {
         let known = usage.filter(|usage| usage.reported);
-        self.db.execute("INSERT INTO model_test_usage VALUES(?1,?2,?3,?4,?5)", params![uuid::Uuid::new_v4().to_string(),kind,known.map_or(0, |u| u.input_tokens) as i64,known.map_or(0, |u| u.output_tokens) as i64,known.is_none()]).map_err(|e| e.to_string())?;
+        self.db
+            .execute(
+                "INSERT INTO model_test_usage VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    uuid::Uuid::new_v4().to_string(),
+                    kind,
+                    known.map_or(0, |u| u.input_tokens) as i64,
+                    known.map_or(0, |u| u.output_tokens) as i64,
+                    known.is_none()
+                ],
+            )
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
-    pub fn record_cli_usage(&self, source_id: &str, usage: Option<&ApiUsage>) -> Result<(), String> {
+    pub fn record_cli_usage(
+        &self,
+        source_id: &str,
+        usage: Option<&ApiUsage>,
+    ) -> Result<(), String> {
         let known = usage.filter(|usage| usage.reported);
         self.db.execute("INSERT INTO cli_usage VALUES(?1,1,?2,?3,?4) ON CONFLICT(source_id) DO UPDATE SET requests=requests+1,input_tokens=input_tokens+excluded.input_tokens,output_tokens=output_tokens+excluded.output_tokens,incomplete=incomplete OR excluded.incomplete", params![source_id, known.map_or(0, |u| u.input_tokens) as i64, known.map_or(0, |u| u.output_tokens) as i64, known.is_none()]).map_err(|e| e.to_string())?;
         Ok(())
@@ -576,7 +752,9 @@ impl Pipeline {
 
     pub fn mark_cli_extracting(&self, source_id: &str) -> Result<(), String> {
         let changed = self.db.execute("UPDATE turns SET status='cli_extracting',error=NULL WHERE source_id=?1 AND status='pending' AND extraction IS NULL", [source_id]).map_err(|e| e.to_string())?;
-        if changed == 0 { return Err("归档轮次已被处理或领取".into()); }
+        if changed == 0 {
+            return Err("归档轮次已被处理或领取".into());
+        }
         Ok(())
     }
 
@@ -588,7 +766,12 @@ impl Pipeline {
         self.extraction_complete_from(source_id, extraction, "api")
     }
 
-    pub fn extraction_complete_from(&self, source_id: &str, extraction: &ChatExtraction, source: &str) -> Result<(), String> {
+    pub fn extraction_complete_from(
+        &self,
+        source_id: &str,
+        extraction: &ChatExtraction,
+        source: &str,
+    ) -> Result<(), String> {
         let incomplete = self.meta(&format!("unknown_usage:{source_id}"))?.is_some()
             || (source == "api" && !extraction.usage.reported);
         let changed = self.db.execute("UPDATE turns SET extraction=?2,status='pending',chat_input=chat_input+?3,chat_output=chat_output+?4,chat_latency=?5,error=NULL,usage_incomplete=?6 WHERE source_id=?1 AND extraction IS NULL", params![source_id,serde_json::to_string(extraction).map_err(|e| e.to_string())?,extraction.usage.input_tokens as i64,extraction.usage.output_tokens as i64,extraction.latency_ms as i64,incomplete]).map_err(|e| e.to_string())?;
@@ -596,7 +779,10 @@ impl Pipeline {
             self.set_meta(&format!("archive_source:{source_id}"), source)?;
             if source == "cli" {
                 self.db
-                    .execute("DELETE FROM meta WHERE key=?1", [format!("cli_fallback:{source_id}")])
+                    .execute(
+                        "DELETE FROM meta WHERE key=?1",
+                        [format!("cli_fallback:{source_id}")],
+                    )
                     .map_err(|e| e.to_string())?;
             }
         }
@@ -730,7 +916,10 @@ impl Pipeline {
             let repository = if repository.remote.is_empty() {
                 vault.ensure_folder_repository(&repository.id, &repository.root)?
             } else {
-                vault.add_repository(RepositoryInput { name: repository.name.clone(), remote: repository.remote.clone() })?
+                vault.add_repository(RepositoryInput {
+                    name: repository.name.clone(),
+                    remote: repository.remote.clone(),
+                })?
             };
             let id = &ids[index];
             let mut memory = extracted.clone();
@@ -831,7 +1020,9 @@ impl Pipeline {
                     source: Some(format!(
                         "{} · 会话 {} · 轮次 {}",
                         crate::external_sessions::label_for_client(source.client()),
-                        turn.session_id.split_once(':').map_or(turn.session_id.as_str(), |(_, session)| session),
+                        turn.session_id
+                            .split_once(':')
+                            .map_or(turn.session_id.as_str(), |(_, session)| session),
                         turn.turn_id
                     )),
                 },
@@ -957,7 +1148,12 @@ impl Pipeline {
     }
 
     pub fn record_memory_embedding_request(&self, job: &EmbeddingJob) -> Result<(), String> {
-        self.db.execute("INSERT OR IGNORE INTO memory_embedding_usage VALUES(?1,0,1)", [&job.request_id]).map_err(|e| e.to_string())?;
+        self.db
+            .execute(
+                "INSERT OR IGNORE INTO memory_embedding_usage VALUES(?1,0,1)",
+                [&job.request_id],
+            )
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -1102,7 +1298,8 @@ impl Pipeline {
                         Some("cli") => "codex-cli",
                         Some("app") => "codex-app",
                         _ => crate::external_sessions::client_of(&source_id),
-                    }.into(),
+                    }
+                    .into(),
                     source_id,
                     repository: r.get(1)?,
                     session_id: r.get(2)?,
@@ -1143,14 +1340,27 @@ impl Pipeline {
             .map_err(|e| e.to_string())?;
         let usage_incomplete = incomplete > 0 || self.meta("embedding_usage_incomplete")?.is_some();
         let source_count = |source: &str| -> Result<usize, String> {
-            self.db.query_row("SELECT COUNT(*) FROM meta WHERE key LIKE 'archive_source:%' AND value=?1", [source], |row| row.get::<_, i64>(0))
-                .map(|count| count as usize).map_err(|e| e.to_string())
+            self.db
+                .query_row(
+                    "SELECT COUNT(*) FROM meta WHERE key LIKE 'archive_source:%' AND value=?1",
+                    [source],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map(|count| count as usize)
+                .map_err(|e| e.to_string())
         };
         let (cli_requests, cli_input, cli_output, cli_incomplete): (i64, i64, i64, i64) = self.db.query_row(
             "SELECT COALESCE(SUM(requests),0),COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0),COALESCE(MAX(incomplete),0) FROM cli_usage", [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).map_err(|e| e.to_string())?;
-        let api_requests: i64 = self.db.query_row("SELECT COALESCE(SUM(requests),0) FROM chat_requests", [], |row| row.get(0)).map_err(|e| e.to_string())?;
+        let api_requests: i64 = self
+            .db
+            .query_row(
+                "SELECT COALESCE(SUM(requests),0) FROM chat_requests",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
         let (test_requests, test_input, test_output, test_incomplete): (i64, i64, i64, i64) = self.db.query_row(
             "SELECT COUNT(*),COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0),COALESCE(MAX(incomplete),0) FROM model_test_usage", [],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
@@ -1158,8 +1368,10 @@ impl Pipeline {
         let embedding_usage = |table: &str| -> Result<(i64, i64, i64), String> {
             self.db.query_row(&format!("SELECT COUNT(*),COALESCE(SUM(input_tokens),0),COALESCE(MAX(incomplete),0) FROM {table}"), [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).map_err(|e| e.to_string())
         };
-        let (memory_requests, memory_input, memory_incomplete) = embedding_usage("memory_embedding_usage")?;
-        let (query_requests, query_input, query_incomplete) = embedding_usage("query_embedding_usage")?;
+        let (memory_requests, memory_input, memory_incomplete) =
+            embedding_usage("memory_embedding_usage")?;
+        let (query_requests, query_input, query_incomplete) =
+            embedding_usage("query_embedding_usage")?;
         Ok(ArchiveStatus {
             memory_embedding_requests: memory_requests as usize,
             memory_embedding_input_tokens: memory_input as u64,

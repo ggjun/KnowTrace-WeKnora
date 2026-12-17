@@ -12,17 +12,26 @@ pub(crate) mod access;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum CodexSurface { Cli, App, Unknown }
+pub enum CodexSurface {
+    Cli,
+    App,
+    Unknown,
+}
 
 impl CodexSurface {
     pub fn source(self) -> &'static str {
-        match self { Self::Cli => "codex-cli", Self::App => "codex-app", Self::Unknown => "codex" }
+        match self {
+            Self::Cli => "codex-cli",
+            Self::App => "codex-app",
+            Self::Unknown => "codex",
+        }
     }
 
     pub fn from_metadata(meta: &Value) -> Self {
         match (meta["originator"].as_str(), meta["source"].as_str()) {
             (Some("Codex Desktop" | "codex-desktop"), _) => Self::App,
-            (Some("codex-tui" | "codex-exec" | "codex_cli_rs" | "codex-cli"), _) | (_, Some("cli" | "exec")) => Self::Cli,
+            (Some("codex-tui" | "codex-exec" | "codex_cli_rs" | "codex-cli"), _)
+            | (_, Some("cli" | "exec")) => Self::Cli,
             _ => Self::Unknown,
         }
     }
@@ -231,14 +240,26 @@ pub fn read_rollout(
         });
     }
     let mut cursor = cursor.clone();
-    if let Some(session) = cursor.session.as_mut().filter(|session| session.surface.is_none()) {
+    if let Some(session) = cursor
+        .session
+        .as_mut()
+        .filter(|session| session.surface.is_none())
+    {
         let mut first = String::new();
-        BufReader::new(&mut file).read_line(&mut first).map_err(|e| e.to_string())?;
+        BufReader::new(&mut file)
+            .read_line(&mut first)
+            .map_err(|e| e.to_string())?;
         if let Ok(event) = serde_json::from_str::<Value>(&first) {
             session.surface = Some(CodexSurface::from_metadata(&event["payload"]));
         }
     }
-    read_range(path, &mut file, &cursor, length, ReadMode::Archive(enabled_at))
+    read_range(
+        path,
+        &mut file,
+        &cursor,
+        length,
+        ReadMode::Archive(enabled_at),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -303,9 +324,21 @@ fn read_range(
             }
         };
         let payload = &event["payload"];
-        if event["type"] == "event_msg" && matches!(payload["type"].as_str(), Some("turn_aborted" | "task_complete")) {
-            if let Some(active) = batch.cursor.active.as_ref().filter(|active| payload["turn_id"].as_str().is_none_or(|id| id == active.id)) {
-                batch.ended_claims.extend(active.claim_receipts.iter().cloned());
+        if event["type"] == "event_msg"
+            && matches!(
+                payload["type"].as_str(),
+                Some("turn_aborted" | "task_complete")
+            )
+        {
+            if let Some(active) = batch
+                .cursor
+                .active
+                .as_ref()
+                .filter(|active| payload["turn_id"].as_str().is_none_or(|id| id == active.id))
+            {
+                batch
+                    .ended_claims
+                    .extend(active.claim_receipts.iter().cloned());
             }
         }
         if let Some(turn) = process_event(&mut batch.cursor, &event, path, mode) {
@@ -378,8 +411,16 @@ fn process_event(
             }
             "item_completed" if !matches!(mode, ReadMode::Conversation) => {
                 let item = &payload["item"];
-                if item["type"] == "McpToolCall" && matches!(item["server"].as_str(), Some("knowtrace" | "aimemory")) && item["tool"] == "claim_memory_task" && item["status"] == "completed" {
-                    if let Some(active) = cursor.active.as_mut() { active.claim_receipts.extend(claim_receipts(&item["result"])); }
+                if item["type"] == "McpToolCall"
+                    && matches!(item["server"].as_str(), Some("knowtrace" | "aimemory"))
+                    && item["tool"] == "claim_memory_task"
+                    && item["status"] == "completed"
+                {
+                    if let Some(active) = cursor.active.as_mut() {
+                        active
+                            .claim_receipts
+                            .extend(claim_receipts(&item["result"]));
+                    }
                 }
                 if item["type"] == "McpToolCall"
                     && matches!(item["server"].as_str(), Some("knowtrace" | "aimemory"))
@@ -388,7 +429,9 @@ fn process_event(
                     if let Some(active) = cursor.active.as_mut() {
                         active.submission_receipt = Some(if item["status"] == "completed" {
                             submission_receipt(&item["result"]).unwrap_or_default()
-                        } else { String::new() });
+                        } else {
+                            String::new()
+                        });
                     }
                 }
             }
@@ -426,13 +469,20 @@ fn process_event(
                             .then(|| session.remote.clone())
                             .flatten()
                     });
-                    crate::code_context::collect_paths(&user_text, &active.cwd, &mut active.code_paths);
+                    crate::code_context::collect_paths(
+                        &user_text,
+                        &active.cwd,
+                        &mut active.code_paths,
+                    );
                     crate::code_context::collect_paths(
                         &assistant_text,
                         &active.cwd,
                         &mut active.code_paths,
                     );
-                    (remote, crate::code_context::resolve_repositories(&active.code_paths))
+                    (
+                        remote,
+                        crate::code_context::resolve_repositories(&active.code_paths),
+                    )
                 };
                 let repository_name = remote
                     .as_deref()
@@ -476,18 +526,31 @@ fn process_event(
         }
     } else if matches!(mode, ReadMode::Conversation) && payload["type"] != "message" {
         return None;
-    } else if event_type == "response_item" && matches!(payload["type"].as_str(), Some("custom_tool_call_output" | "function_call_output")) {
+    } else if event_type == "response_item"
+        && matches!(
+            payload["type"].as_str(),
+            Some("custom_tool_call_output" | "function_call_output")
+        )
+    {
         let active = cursor.active.as_mut()?;
         if let Some(call_id) = payload["call_id"].as_str() {
             if active.claim_calls.iter().any(|id| id == call_id) {
-                active.claim_receipts.extend(claim_receipts(&payload["output"]));
+                active
+                    .claim_receipts
+                    .extend(claim_receipts(&payload["output"]));
                 active.claim_calls.retain(|id| id != call_id);
             }
         }
-        if active.submission_call.as_deref() == payload["call_id"].as_str() && active.submission_call.is_some() {
+        if active.submission_call.as_deref() == payload["call_id"].as_str()
+            && active.submission_call.is_some()
+        {
             let mut receipts = submission_receipts(&payload["output"]);
             receipts.dedup();
-            active.submission_receipt = Some(if receipts.len() >= active.submission_count { receipts.last().cloned().unwrap_or_default() } else { String::new() });
+            active.submission_receipt = Some(if receipts.len() >= active.submission_count {
+                receipts.last().cloned().unwrap_or_default()
+            } else {
+                String::new()
+            });
             active.submission_call = None;
         }
     } else if event_type == "response_item"
@@ -500,10 +563,20 @@ fn process_event(
         let name = payload["name"].as_str().unwrap_or_default();
         let input = payload["input"].as_str().unwrap_or_default();
         let count = if name == "exec" {
-            input.matches("mcp__knowtrace__submit_memory").count() + input.matches("mcp__aimemory__submit_memory").count()
-        } else { usize::from(name.ends_with("__submit_memory") || name == "submit_memory") };
-        if (name == "exec" && (input.contains("mcp__knowtrace__claim_memory_task") || input.contains("mcp__aimemory__claim_memory_task"))) || name.ends_with("__claim_memory_task") || name == "claim_memory_task" {
-            if let Some(id) = payload["call_id"].as_str() { active.claim_calls.push(id.to_owned()); }
+            input.matches("mcp__knowtrace__submit_memory").count()
+                + input.matches("mcp__aimemory__submit_memory").count()
+        } else {
+            usize::from(name.ends_with("__submit_memory") || name == "submit_memory")
+        };
+        if (name == "exec"
+            && (input.contains("mcp__knowtrace__claim_memory_task")
+                || input.contains("mcp__aimemory__claim_memory_task")))
+            || name.ends_with("__claim_memory_task")
+            || name == "claim_memory_task"
+        {
+            if let Some(id) = payload["call_id"].as_str() {
+                active.claim_calls.push(id.to_owned());
+            }
         }
         if count > 0 {
             active.submission_call = payload["call_id"].as_str().map(str::to_owned);
@@ -546,13 +619,20 @@ pub(crate) fn submission_receipt(value: &Value) -> Option<String> {
 fn submission_receipts(value: &Value) -> Vec<String> {
     match value {
         Value::Object(object) => {
-            if let Some(receipt) = object.get("receipt").and_then(Value::as_str) { return vec![receipt.to_owned()]; }
+            if let Some(receipt) = object.get("receipt").and_then(Value::as_str) {
+                return vec![receipt.to_owned()];
+            }
             object.values().flat_map(submission_receipts).collect()
         }
         Value::Array(values) => values.iter().flat_map(submission_receipts).collect(),
         Value::String(text) => {
-            if let Ok(value) = serde_json::from_str::<Value>(text) { return submission_receipts(&value); }
-            text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).flat_map(|value| submission_receipts(&value)).collect()
+            if let Ok(value) = serde_json::from_str::<Value>(text) {
+                return submission_receipts(&value);
+            }
+            text.lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .flat_map(|value| submission_receipts(&value))
+                .collect()
         }
         _ => Vec::new(),
     }
@@ -561,13 +641,20 @@ fn submission_receipts(value: &Value) -> Vec<String> {
 pub(crate) fn claim_receipts(value: &Value) -> Vec<String> {
     match value {
         Value::Object(object) => {
-            if let Some(receipt) = object.get("claimReceipt").and_then(Value::as_str) { return vec![receipt.to_owned()]; }
+            if let Some(receipt) = object.get("claimReceipt").and_then(Value::as_str) {
+                return vec![receipt.to_owned()];
+            }
             object.values().flat_map(claim_receipts).collect()
         }
         Value::Array(values) => values.iter().flat_map(claim_receipts).collect(),
         Value::String(text) => {
-            if let Ok(value) = serde_json::from_str::<Value>(text) { return claim_receipts(&value); }
-            text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).flat_map(|value| claim_receipts(&value)).collect()
+            if let Ok(value) = serde_json::from_str::<Value>(text) {
+                return claim_receipts(&value);
+            }
+            text.lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .flat_map(|value| claim_receipts(&value))
+                .collect()
         }
         _ => Vec::new(),
     }

@@ -234,12 +234,19 @@ fn another_client_can_update_a_legacy_archive_and_replay_keeps_each_source_once(
     second.session_id = "gemini:followup".into();
     second.completed_at = "2026-11-22T03:00:01.000Z".into();
     second.user_text = "终态和卸载时停止轮询。".into();
-    pipeline.ingest_external(std::slice::from_ref(&second), None).unwrap();
+    pipeline
+        .ingest_external(std::slice::from_ref(&second), None)
+        .unwrap();
     result.memories[0].op = Some(crate::model_api::ArchiveOp::Update);
     result.memories[0].target_id = Some(memory.id.clone());
     result.memories[0].summary = second.user_text.clone();
     result.memories[0].evidence = second.user_text.clone();
-    crate::model_api::validate_memories(&result.memories, &second, &pipeline.archive_topics(&second).unwrap()).unwrap();
+    crate::model_api::validate_memories(
+        &result.memories,
+        &second,
+        &pipeline.archive_topics(&second).unwrap(),
+    )
+    .unwrap();
     pipeline
         .extraction_complete(&second.source_id, &result)
         .unwrap();
@@ -261,14 +268,25 @@ fn another_client_can_update_a_legacy_archive_and_replay_keeps_each_source_once(
     assert_eq!(vault.read(&memory.id).unwrap().revision, changed.revision);
     vault.rebuild().unwrap();
     let record = vault.read(&memory.id).unwrap();
-    let [original, update] = record.evidence_sources.as_slice() else { panic!("expected two sources"); };
+    let [original, update] = record.evidence_sources.as_slice() else {
+        panic!("expected two sources");
+    };
     assert_eq!(original.client.as_deref(), Some("codex-cli"));
     assert_eq!(original.quote.as_deref(), Some(first.user_text.as_str()));
     assert_eq!(update.client.as_deref(), Some("gemini"));
     assert_eq!(update.quote.as_deref(), Some(second.user_text.as_str()));
-    assert_eq!(update.completed_at.as_deref(), Some(second.completed_at.as_str()));
-    assert_eq!(vault.memories_for_session(&first.session_id).unwrap()[0].id, memory.id);
-    assert_eq!(vault.memories_for_session(&second.session_id).unwrap()[0].id, memory.id);
+    assert_eq!(
+        update.completed_at.as_deref(),
+        Some(second.completed_at.as_str())
+    );
+    assert_eq!(
+        vault.memories_for_session(&first.session_id).unwrap()[0].id,
+        memory.id
+    );
+    assert_eq!(
+        vault.memories_for_session(&second.session_id).unwrap()[0].id,
+        memory.id
+    );
     assert_eq!(
         pipeline
             .status(false, None, false, None)
@@ -293,20 +311,36 @@ fn mcp_update_can_reference_a_manual_item_outside_archive_candidates() {
     followup.assistant_text.clear();
     followup.completed_at = chrono::Utc::now().to_rfc3339();
     let repository = followup.repositories().remove(0);
-    let repository = vault.add_repository(RepositoryInput {
-        name: repository.name,
-        remote: repository.remote,
-    }).unwrap();
-    let save = |vault: &mut Vault, title: &str| vault.save(MemoryInput {
-        id: None, repository_id: repository.id.clone(), title: title.into(),
-        kind: "技术决策".into(), tags: Vec::new(), markdown: "## 结论\n\n原本的人工结论。\n".into(),
-        related_ids: Vec::new(), revision: None, source: Some("架构讨论".into()),
-    }).unwrap();
+    let repository = vault
+        .add_repository(RepositoryInput {
+            name: repository.name,
+            remote: repository.remote,
+        })
+        .unwrap();
+    let save = |vault: &mut Vault, title: &str| {
+        vault
+            .save(MemoryInput {
+                id: None,
+                repository_id: repository.id.clone(),
+                title: title.into(),
+                kind: "技术决策".into(),
+                tags: Vec::new(),
+                markdown: "## 结论\n\n原本的人工结论。\n".into(),
+                related_ids: Vec::new(),
+                revision: None,
+                source: Some("架构讨论".into()),
+            })
+            .unwrap()
+    };
     let manual = save(&mut vault, "进度轮询");
     for index in 0..9 {
         save(&mut vault, &format!("清理计时器示例 {index}"));
     }
-    assert!(!pipeline.archive_topics(&followup).unwrap().iter().any(|topic| topic.id == manual.summary.id));
+    assert!(!pipeline
+        .archive_topics(&followup)
+        .unwrap()
+        .iter()
+        .any(|topic| topic.id == manual.summary.id));
     let update = ExtractedMemory {
         op: Some(ArchiveOp::Update),
         target_id: Some(manual.summary.id.clone()),
@@ -318,7 +352,13 @@ fn mcp_update_can_reference_a_manual_item_outside_archive_candidates() {
         ..Default::default()
     };
     followup.submission_receipt = Some(pipeline.submit_memory(&followup.cwd, &[update]).unwrap());
-    pipeline.ingest_harness(Path::new(&followup.session_path), &HarnessCursor::default(), std::slice::from_ref(&followup)).unwrap();
+    pipeline
+        .ingest_harness(
+            Path::new(&followup.session_path),
+            &HarnessCursor::default(),
+            std::slice::from_ref(&followup),
+        )
+        .unwrap();
     pipeline.materialize(&mut vault).unwrap();
 
     let record = vault.read(&manual.summary.id).unwrap();
@@ -326,8 +366,14 @@ fn mcp_update_can_reference_a_manual_item_outside_archive_candidates() {
     assert_eq!(record.conclusion_owner, "manual");
     assert_eq!(record.source, manual.source);
     assert_eq!(record.suggestions.len(), 1);
-    assert_eq!(record.evidence_sources[0].client.as_deref(), Some("harness"));
-    assert_eq!(record.evidence_sources[0].quote.as_deref(), Some(followup.user_text.as_str()));
+    assert_eq!(
+        record.evidence_sources[0].client.as_deref(),
+        Some("harness")
+    );
+    assert_eq!(
+        record.evidence_sources[0].quote.as_deref(),
+        Some(followup.user_text.as_str())
+    );
     assert_eq!(vault.search(Some(&repository.id), "").unwrap().len(), 10);
 }
 
@@ -925,7 +971,9 @@ fn submitted_results_are_adopted_once_and_invalid_evidence_falls_back() {
     source.cwd = root.path().display().to_string();
     let mut memory = extraction().memories.remove(0);
     memory.op = Some(crate::model_api::ArchiveOp::Create);
-    let receipt = pipeline.submit_memory(&source.cwd, &[memory.clone()]).unwrap();
+    let receipt = pipeline
+        .submit_memory(&source.cwd, &[memory.clone()])
+        .unwrap();
     source.submission_receipt = Some(receipt.clone());
     ingest(&mut pipeline, &source);
     assert!(pipeline.next_turn().unwrap().is_none());
@@ -940,7 +988,10 @@ fn submitted_results_are_adopted_once_and_invalid_evidence_falls_back() {
     replay.cwd = source.cwd.clone();
     replay.submission_receipt = Some(receipt);
     ingest(&mut pipeline, &replay);
-    assert_eq!(pipeline.next_turn().unwrap().unwrap().source_id, replay.source_id);
+    assert_eq!(
+        pipeline.next_turn().unwrap().unwrap().source_id,
+        replay.source_id
+    );
     let mut invalid = turn("invalid");
     invalid.cwd = source.cwd.clone();
     memory.evidence = "提交本身中的伪造证据".into();
@@ -948,14 +999,29 @@ fn submitted_results_are_adopted_once_and_invalid_evidence_falls_back() {
     ingest(&mut pipeline, &invalid);
     let status = pipeline.status(true, None, false, None).unwrap();
     assert_eq!(status.assistant_turns, 1);
-    assert_eq!(status.recent_turns.iter().find(|turn| turn.turn_id == "invalid").unwrap().fallback_reason.as_deref(), Some("invalid_submission"));
+    assert_eq!(
+        status
+            .recent_turns
+            .iter()
+            .find(|turn| turn.turn_id == "invalid")
+            .unwrap()
+            .fallback_reason
+            .as_deref(),
+        Some("invalid_submission")
+    );
     let mut empty = turn("empty");
     empty.cwd = source.cwd.clone();
     empty.submission_receipt = Some(pipeline.submit_memory(&empty.cwd, &[]).unwrap());
     ingest(&mut pipeline, &empty);
     pipeline.materialize(&mut vault).unwrap();
     assert_eq!(vault.search(None, "").unwrap().len(), 1);
-    assert_eq!(pipeline.status(true, None, false, None).unwrap().assistant_turns, 2);
+    assert_eq!(
+        pipeline
+            .status(true, None, false, None)
+            .unwrap()
+            .assistant_turns,
+        2
+    );
 }
 
 #[test]
@@ -976,12 +1042,17 @@ fn extraction_complete_from_preserves_assistant_source_and_unknown_usage_flag() 
     let status = pipeline.status(true, None, false, None).unwrap();
     assert_eq!(status.assistant_turns, 1);
     assert_eq!(status.api_turns, 0);
-    assert_eq!(status.recent_turns[0].archive_source.as_deref(), Some("assistant"));
+    assert_eq!(
+        status.recent_turns[0].archive_source.as_deref(),
+        Some("assistant")
+    );
 
     let fallback = turn("fallback-unknown-usage");
     ingest(&mut pipeline, &fallback);
     pipeline.mark_extracting(&fallback.source_id).unwrap();
-    pipeline.extraction_failed(&fallback.source_id, "interrupted").unwrap();
+    pipeline
+        .extraction_failed(&fallback.source_id, "interrupted")
+        .unwrap();
     pipeline.retry_failed().unwrap();
     pipeline
         .extraction_complete_from(&fallback.source_id, &extraction(), "cli")

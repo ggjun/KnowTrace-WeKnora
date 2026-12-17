@@ -2,6 +2,8 @@ pub(crate) mod access;
 pub(crate) mod actions;
 mod generation;
 mod history;
+mod prompt;
+pub(crate) mod recycle_bin;
 mod sessions;
 
 use self::history::{Batch, BatchSummary, Item, Upload};
@@ -27,13 +29,13 @@ async fn cancellable<T>(work: impl std::future::Future<Output = T>) -> Result<T,
     {
         let mut running = RUNNING.lock().await;
         if running.is_some() {
-            return Err("请等待当前资料处理任务结束".into());
+            return Err("请等待当前知识处理任务结束".into());
         }
         *running = Some(token.clone());
     }
     let result = tokio::select! {
         biased;
-        _ = token.cancelled() => Err("已停止处理，未写入新资料".into()),
+        _ = token.cancelled() => Err("已停止处理，未写入新知识".into()),
         result = work => Ok(result),
     };
     *RUNNING.lock().await = None;
@@ -291,10 +293,36 @@ pub(crate) async fn weknora_session(
     sessions::read(&state, vec![id])
         .await?
         .pop()
-        .ok_or_else(|| "没有找到原始对话".into())
+        .ok_or_else(|| "没有找到原始会话".into())
 }
 
-/// 手动生成一批资料。处理记录保存来源索引和结果，不另存完整的原始对话。
+#[tauri::command]
+pub(crate) fn weknora_generation_prompt(
+    state: State<'_, AppState>,
+) -> Result<prompt::PromptView, String> {
+    prompt::load(&state.data_directory)
+}
+
+#[tauri::command]
+pub(crate) fn weknora_save_generation_prompt(
+    template: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    prompt::save(&state.data_directory, &template)
+}
+
+#[tauri::command]
+pub(crate) async fn weknora_improve_generation_prompt(
+    template: String,
+    idea: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let service = generation::chat_service(&state)?;
+    let timeout = generation::model_timeout(&state)?;
+    cancellable(prompt::improve(&service, &template, &idea, timeout)).await?
+}
+
+/// 手动生成一批知识。转换记录保存来源索引和结果，不另存完整的原始会话。
 #[tauri::command]
 pub(crate) async fn weknora_generate(
     ids: Vec<String>,
@@ -311,9 +339,18 @@ pub(crate) async fn weknora_generate(
                 .collect(),
         );
         let service = generation::chat_service(&state)?;
-        let outcome = generation::organize(&service, &sources, single, |stage| {
-            let _ = progress.send(stage);
-        })
+        let timeout = generation::model_timeout(&state)?;
+        let prompt = prompt::load(&state.data_directory)?;
+        let outcome = generation::organize(
+            &service,
+            &sources,
+            single,
+            prompt.template(),
+            timeout,
+            |stage| {
+                let _ = progress.send(stage);
+            },
+        )
         .await;
         Ok::<_, String>((batch, outcome))
     })
@@ -342,7 +379,7 @@ pub(crate) async fn weknora_history(
     let root = state.data_directory.clone();
     tauri::async_runtime::spawn_blocking(move || history::list(&root))
         .await
-        .map_err(|_| "读取处理记录的任务中断")?
+        .map_err(|_| "读取转换记录的任务中断")?
 }
 
 #[tauri::command]
@@ -352,7 +389,7 @@ pub(crate) fn weknora_batch(id: String, state: State<'_, AppState>) -> Result<Ba
 
 fn validate_body(title: &str, markdown: &str) -> Result<(), String> {
     if title.trim().is_empty() || markdown.trim().is_empty() {
-        return Err("请填写资料标题和正文".into());
+        return Err("请填写知识标题和正文".into());
     }
     if markdown.len() > MAX_MARKDOWN_BYTES {
         return Err("Markdown 正文超过 256 KB".into());
@@ -389,7 +426,7 @@ pub(crate) async fn weknora_export(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let batch = Batch::load(&state.data_directory, &id)?;
-    let draft = &batch.items.get(index).ok_or("找不到要导出的资料")?.draft;
+    let draft = &batch.items.get(index).ok_or("找不到要导出的知识")?.draft;
     let Some(file) = app
         .dialog()
         .file()
@@ -475,7 +512,7 @@ pub(crate) async fn weknora_push(
     let root = &state.data_directory;
     let mut batch = Batch::load(root, &id)?;
     if batch.editable(index)?.draft != draft {
-        return Err("资料已经变更，请重新打开处理记录核对".into());
+        return Err("知识已经变更，请重新打开转换记录核对".into());
     }
     let current = connection(&state)?;
     if normalize_url(&current.base_url)? != base_url {
@@ -509,7 +546,7 @@ pub(crate) async fn weknora_push(
     batch.items[index].upload = Some(upload);
     batch
         .save(root)
-        .map_err(|error| format!("已发起推送，但处理记录未能保存，请先在知识库核对。{error}"))?;
+        .map_err(|error| format!("已发起推送，但转换记录未能保存，请先在知识库核对。{error}"))?;
     Ok(batch)
 }
 
@@ -539,7 +576,7 @@ pub(crate) async fn weknora_status(
         .map_err(request_error)?;
     let document: Document = receive(response, false).await?;
     if previous.id != document.id {
-        return Err("WeKnora 返回的文档与处理记录不一致".into());
+        return Err("WeKnora 返回的文档与转换记录不一致".into());
     }
     upload.document = Some(document);
     batch.save(&state.data_directory)?;

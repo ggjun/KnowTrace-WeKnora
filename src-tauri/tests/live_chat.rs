@@ -98,7 +98,14 @@ async fn real_chat_extraction() {
 #[ignore = "显式启用后读取在线模型目录"]
 async fn real_chat_catalog() {
     let service = credentials();
-    let models = model_api::list_models(&service, ServiceKind::Chat).await.unwrap();
-    println!("model={} listed={} count={}", service.model, models.contains(&service.model), models.len());
+    let models = model_api::list_models(&service, ServiceKind::Chat)
+        .await
+        .unwrap();
+    println!(
+        "model={} listed={} count={}",
+        service.model,
+        models.contains(&service.model),
+        models.len()
+    );
     assert!(models.contains(&service.model));
 }

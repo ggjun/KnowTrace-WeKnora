@@ -66,6 +66,7 @@ fn service() -> ServiceCredentials {
         base_url: "http://127.0.0.1:9/v1".into(),
         model: "migration-fixture".into(),
         api_key: String::new(),
+        reasoning_effort: crate::config::ReasoningEffort::Auto,
     }
 }
 
@@ -664,11 +665,13 @@ fn activating_archive_always_persists_the_new_baseline_even_when_one_was_saved_b
                 provider: None,
                 base_url: previous.chat.base_url,
                 model: previous.chat.model,
+                reasoning_effort: Default::default(),
             },
             embedding: crate::transfer::PortableService {
                 provider: None,
                 base_url: previous.embedding.base_url,
                 model: previous.embedding.model,
+                reasoning_effort: Default::default(),
             },
             archive_enabled: true,
             keep_in_tray: false,

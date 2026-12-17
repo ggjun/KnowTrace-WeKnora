@@ -33,6 +33,47 @@ pub enum ServiceKind {
     Embedding,
 }
 
+/// 聊天模型 API 的推理强度，自动模式沿用现有的请求适配。
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    #[default]
+    Auto,
+    Low,
+    Medium,
+    High,
+    XHigh,
+}
+
+impl ReasoningEffort {
+    /// 自动档位可以从本地配置和导出文件中省略。
+    pub(crate) fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+
+    /// 返回 OpenAI Chat Completions 请求使用的推理强度值。
+    pub(crate) fn request_value(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::Low => Some("low"),
+            Self::Medium => Some("medium"),
+            Self::High => Some("high"),
+            Self::XHigh => Some("xhigh"),
+        }
+    }
+
+    /// 返回配置导入预览中显示的中文名称。
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "自动",
+            Self::Low => "低",
+            Self::Medium => "中",
+            Self::High => "高",
+            Self::XHigh => "极高",
+        }
+    }
+}
+
 impl ServiceKind {
     fn account(self) -> &'static str {
         match self {
@@ -49,6 +90,8 @@ pub struct ServiceConfig {
     pub provider: Option<ServiceProvider>,
     pub base_url: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "ReasoningEffort::is_auto")]
+    pub reasoning_effort: ReasoningEffort,
     #[serde(default)]
     pub has_api_key: bool,
 }
@@ -98,6 +141,8 @@ pub struct AppConfig {
     pub archive_started_at: Option<String>,
     #[serde(default)]
     pub run_in_background: bool,
+    #[serde(default = "default_generation_timeout_seconds")]
+    pub generation_timeout_seconds: u64,
     #[serde(default = "default_chat_backend")]
     pub chat_backend: String,
     #[serde(default)]
@@ -125,6 +170,9 @@ pub struct CliSettings {
 fn default_chat_backend() -> String {
     "api".into()
 }
+fn default_generation_timeout_seconds() -> u64 {
+    300
+}
 fn default_repository_mode() -> String {
     "git".into()
 }
@@ -143,12 +191,15 @@ pub fn default_archive_sources() -> Vec<String> {
 impl AppConfig {
     pub fn archives(&self, client: &str) -> bool {
         let selected = |key: &str| self.archive_sources.iter().any(|source| source == key);
-        self.archive_enabled && (selected(client)
-            || (matches!(client, "codex-cli" | "codex-app") && selected("codex"))
-            || (client == "codex" && selected("codex-cli") && selected("codex-app")))
+        self.archive_enabled
+            && (selected(client)
+                || (matches!(client, "codex-cli" | "codex-app") && selected("codex"))
+                || (client == "codex" && selected("codex-cli") && selected("codex-app")))
     }
 
-    pub fn archives_codex_logs(&self) -> bool { self.archives("codex") || self.archives("codex-cli") || self.archives("codex-app") }
+    pub fn archives_codex_logs(&self) -> bool {
+        self.archives("codex") || self.archives("codex-cli") || self.archives("codex-app")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -167,6 +218,8 @@ pub struct ServiceInput {
     pub provider: Option<ServiceProvider>,
     pub base_url: String,
     pub model: String,
+    #[serde(default)]
+    pub reasoning_effort: ReasoningEffort,
     pub api_key: Option<String>,
 }
 
@@ -182,6 +235,8 @@ pub struct UpdateSettings {
     pub archive_sources: Vec<String>,
     pub archive_enabled: bool,
     pub run_in_background: bool,
+    #[serde(default = "default_generation_timeout_seconds")]
+    pub generation_timeout_seconds: u64,
     #[serde(default = "default_chat_backend")]
     pub chat_backend: String,
     #[serde(default)]
@@ -205,6 +260,7 @@ pub struct ServiceCredentials {
     pub base_url: String,
     pub model: String,
     pub api_key: String,
+    pub reasoning_effort: ReasoningEffort,
 }
 
 pub struct SettingsStore {
@@ -227,12 +283,14 @@ impl SettingsStore {
                     provider: Some(ServiceProvider::Openai),
                     base_url: "https://api.openai.com/v1".into(),
                     model: "gpt-6.2-astra".into(),
+                    reasoning_effort: ReasoningEffort::Auto,
                     has_api_key: false,
                 },
                 embedding: ServiceConfig {
                     provider: Some(ServiceProvider::Openai),
                     base_url: "https://api.openai.com/v1".into(),
                     model: "text-embedding-3-large".into(),
+                    reasoning_effort: ReasoningEffort::Auto,
                     has_api_key: false,
                 },
                 codex_directory: default_codex_dir.display().to_string(),
@@ -241,6 +299,7 @@ impl SettingsStore {
                 archive_enabled: false,
                 archive_started_at: None,
                 run_in_background: false,
+                generation_timeout_seconds: default_generation_timeout_seconds(),
                 chat_backend: default_chat_backend(),
                 codex_cli_path: String::new(),
                 codex_cli_model: String::new(),
@@ -276,7 +335,11 @@ impl SettingsStore {
     }
 
     pub fn update(&mut self, mut input: UpdateSettings) -> Result<SettingsView, String> {
+        if !(60..=1800).contains(&input.generation_timeout_seconds) {
+            return Err("知识生成的单次模型请求时限应为 60 至 1800 秒".into());
+        }
         let chat = validate_service(&input.chat, self.config.chat.has_api_key)?;
+        input.embedding.reasoning_effort = ReasoningEffort::Auto;
         let embedding = validate_service(&input.embedding, self.config.embedding.has_api_key)?;
         for (supplied, next, current) in [
             (&mut input.chat, &chat, &self.config.chat),
@@ -297,7 +360,10 @@ impl SettingsStore {
             &input.archive_sources,
             input.archive_enabled,
         )?;
-        if !matches!(input.chat_backend.as_str(), "api" | "codexCli" | "minimaxCli" | "geminiCli" | "antigravityCli") {
+        if !matches!(
+            input.chat_backend.as_str(),
+            "api" | "codexCli" | "minimaxCli" | "geminiCli" | "antigravityCli"
+        ) {
             return Err("聊天服务类型无效".into());
         }
         if !matches!(input.repository_mode.as_str(), "git" | "folder") {
@@ -339,6 +405,7 @@ impl SettingsStore {
             archive_enabled: input.archive_enabled,
             archive_started_at: self.config.archive_started_at.clone(),
             run_in_background: input.run_in_background,
+            generation_timeout_seconds: input.generation_timeout_seconds,
             chat_backend: input.chat_backend,
             codex_cli_path: input.codex_cli_path,
             codex_cli_model: input.codex_cli_model,
@@ -428,6 +495,7 @@ impl SettingsStore {
             base_url: service.base_url.clone(),
             model: service.model.clone(),
             api_key,
+            reasoning_effort: service.reasoning_effort,
         })
     }
 
@@ -439,6 +507,9 @@ impl SettingsStore {
         let service = validate_service(&input, false)?;
         let mut credentials = self.connection_credentials(kind, service.base_url, input.api_key)?;
         credentials.model = service.model;
+        if matches!(kind, ServiceKind::Chat) {
+            credentials.reasoning_effort = service.reasoning_effort;
+        }
         Ok(credentials)
     }
 
@@ -470,6 +541,7 @@ impl SettingsStore {
             base_url,
             model: String::new(),
             api_key,
+            reasoning_effort: ReasoningEffort::Auto,
         })
     }
 
@@ -519,15 +591,23 @@ fn validate_archive_settings(
     if harness_directory.is_empty() {
         return Err("请选择 DeepSeek Harness 数据目录".into());
     }
-    if selected
-        .iter()
-        .any(|source| !matches!(source.as_str(), "codex" | "codex-cli" | "codex-app" | "harness") && !crate::external_sessions::SOURCES.iter().any(|(key, _)| *key == source))
-    {
+    if selected.iter().any(|source| {
+        !matches!(
+            source.as_str(),
+            "codex" | "codex-cli" | "codex-app" | "harness"
+        ) && !crate::external_sessions::SOURCES
+            .iter()
+            .any(|(key, _)| *key == source)
+    }) {
         return Err("自动归档来源无效".into());
     }
     let sources: Vec<String> = ["codex", "codex-cli", "codex-app", "harness"]
         .into_iter()
-        .chain(crate::external_sessions::SOURCES.iter().map(|(key, _)| *key))
+        .chain(
+            crate::external_sessions::SOURCES
+                .iter()
+                .map(|(key, _)| *key),
+        )
         .filter(|source| selected.iter().any(|selected| selected == source))
         .map(str::to_string)
         .collect();
@@ -535,7 +615,11 @@ fn validate_archive_settings(
         if sources.is_empty() {
             return Err("请至少选择一个自动归档来源".into());
         }
-        if sources.iter().any(|source| matches!(source.as_str(), "codex" | "codex-cli" | "codex-app")) && !Path::new(codex_directory).is_dir() {
+        if sources
+            .iter()
+            .any(|source| matches!(source.as_str(), "codex" | "codex-cli" | "codex-app"))
+            && !Path::new(codex_directory).is_dir()
+        {
             return Err("Codex 会话目录不存在，请选择 sessions 目录".into());
         }
         if sources.iter().any(|source| source == "harness")
@@ -560,6 +644,7 @@ pub(crate) fn validate_service(
         provider: input.provider,
         base_url,
         model: model.into(),
+        reasoning_effort: input.reasoning_effort,
         has_api_key,
     })
 }

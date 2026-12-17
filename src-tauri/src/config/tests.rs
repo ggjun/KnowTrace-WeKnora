@@ -161,8 +161,13 @@ fn archive_sources_are_deduplicated_but_an_explicit_disabled_empty_selection_is_
         ["codex", "harness"]
     );
     let mut input = update_input(&store);
-    input.archive_sources = ["antigravity-app", "codex-cli", "antigravity-cli"].map(str::to_owned).to_vec();
-    assert_eq!(store.update(input).unwrap().archive_sources, ["codex-cli", "antigravity-cli", "antigravity-app"]);
+    input.archive_sources = ["antigravity-app", "codex-cli", "antigravity-cli"]
+        .map(str::to_owned)
+        .to_vec();
+    assert_eq!(
+        store.update(input).unwrap().archive_sources,
+        ["codex-cli", "antigravity-cli", "antigravity-app"]
+    );
     let mut input = update_input(&store);
     input.archive_sources.clear();
     assert!(store.update(input).unwrap().archive_sources.is_empty());
@@ -194,24 +199,34 @@ fn fixture() -> tempfile::TempDir {
 fn update_input(store: &SettingsStore) -> UpdateSettings {
     let current = store.config();
     UpdateSettings {
-        chat_backend: "api".into(), codex_cli_path: String::new(), codex_cli_model: String::new(), minimax_cli: Default::default(), gemini_cli: Default::default(), antigravity_cli: Default::default(), repository_mode: "git".into(), repository_roots: Vec::new(),
+        chat_backend: "api".into(),
+        codex_cli_path: String::new(),
+        codex_cli_model: String::new(),
+        minimax_cli: Default::default(),
+        gemini_cli: Default::default(),
+        antigravity_cli: Default::default(),
+        repository_mode: "git".into(),
+        repository_roots: Vec::new(),
         chat: ServiceInput {
             provider: None,
             base_url: current.chat.base_url.clone(),
             model: current.chat.model.clone(),
             api_key: None,
+            reasoning_effort: crate::config::ReasoningEffort::Auto,
         },
         embedding: ServiceInput {
             provider: None,
             base_url: current.embedding.base_url.clone(),
             model: current.embedding.model.clone(),
             api_key: None,
+            reasoning_effort: crate::config::ReasoningEffort::Auto,
         },
         codex_directory: current.codex_directory.clone(),
         harness_directory: current.harness_directory.clone(),
         archive_sources: current.archive_sources.clone(),
         archive_enabled: false,
         run_in_background: false,
+        generation_timeout_seconds: current.generation_timeout_seconds,
     }
 }
 
@@ -226,6 +241,7 @@ fn settings_persist_endpoints_and_archive_origin_without_plaintext_keys() {
     let mut input = update_input(&store);
     input.chat.base_url = " http://127.0.0.1:4010/v1/ ".into();
     input.chat.model = " local-chat ".into();
+    input.chat.reasoning_effort = ReasoningEffort::High;
     input.archive_enabled = true;
     store.update(input).unwrap();
     store
@@ -237,10 +253,49 @@ fn settings_persist_endpoints_and_archive_origin_without_plaintext_keys() {
     assert_eq!(reopened.config().chat.base_url, "http://127.0.0.1:4010/v1");
     assert_eq!(reopened.config().chat.model, "local-chat");
     assert_eq!(
+        reopened.config().chat.reasoning_effort,
+        ReasoningEffort::High
+    );
+    assert_eq!(reopened.config().generation_timeout_seconds, 300);
+    assert_eq!(
         reopened.config().archive_started_at.as_deref(),
         Some("2026-11-21T00:00:00Z")
     );
     assert!(reopened.config().archive_enabled);
+}
+
+#[test]
+fn generation_timeout_is_configurable_and_validated() {
+    let fixture = fixture();
+    let sessions = fixture.path().join("sessions");
+    fs::create_dir(&sessions).unwrap();
+    let mut store = SettingsStore::load(fixture.path(), sessions.clone()).unwrap();
+    let mut input = update_input(&store);
+    input.generation_timeout_seconds = 900;
+    store.update(input).unwrap();
+    let disk: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.path().join("services.json")).unwrap()).unwrap();
+    assert_eq!(disk["generationTimeoutSeconds"], 900);
+    assert_eq!(
+        SettingsStore::load(fixture.path(), sessions.clone())
+            .unwrap()
+            .config()
+            .generation_timeout_seconds,
+        900
+    );
+    let mut invalid = update_input(&store);
+    invalid.generation_timeout_seconds = 1801;
+    assert!(store.update(invalid).is_err());
+    assert_eq!(store.config().generation_timeout_seconds, 900);
+
+    fs::write(fixture.path().join("services.json"), r#"{"chat":{"baseUrl":"https://example.test/v1","model":"chat"},"embedding":{"baseUrl":"https://example.test/v1","model":"embed"},"codexDirectory":"sessions"}"#).unwrap();
+    assert_eq!(
+        SettingsStore::load(fixture.path(), sessions)
+            .unwrap()
+            .config()
+            .generation_timeout_seconds,
+        300
+    );
 }
 
 #[test]
@@ -258,19 +313,17 @@ fn invalid_service_input_keeps_existing_settings() {
 fn connection_test_uses_unsaved_settings_without_persisting_them() {
     let fixture = fixture();
     let store = SettingsStore::load(fixture.path(), fixture.path().join("sessions")).unwrap();
-    let credentials = store
-        .test_credentials(
-            ServiceKind::Chat,
-            ServiceInput {
-                provider: None,
-                base_url: "http://localhost:1234/v1/".into(),
-                model: "chat-local".into(),
-                api_key: Some("test-only-key".into()),
-            },
-        )
-        .unwrap();
+    let input = ServiceInput {
+        provider: None,
+        base_url: "http://localhost:1234/v1/".into(),
+        model: "chat-local".into(),
+        reasoning_effort: ReasoningEffort::High,
+        api_key: Some("test-only-key".into()),
+    };
+    let credentials = store.test_credentials(ServiceKind::Chat, input).unwrap();
     assert_eq!(credentials.base_url, "http://localhost:1234/v1");
     assert_eq!(credentials.api_key, "test-only-key");
+    assert_eq!(credentials.reasoning_effort, ReasoningEffort::High);
     assert!(!store.config().chat.has_api_key);
     assert!(!fixture.path().join("services.json").exists());
 }
@@ -319,6 +372,7 @@ fn legacy_settings_preserve_models_and_only_reuse_keys_at_the_saved_endpoint() {
     .unwrap();
     let store = SettingsStore::load(fixture.path(), fixture.path().join("sessions")).unwrap();
     assert_eq!(store.config().chat.model, "deepseek-chat");
+    assert_eq!(store.config().chat.reasoning_effort, ReasoningEffort::Auto);
     assert!(store.config().chat.provider.is_none());
     let credentials = store
         .test_credentials(
@@ -328,6 +382,7 @@ fn legacy_settings_preserve_models_and_only_reuse_keys_at_the_saved_endpoint() {
                 base_url: "http://localhost:1234/v1".into(),
                 model: "local-chat".into(),
                 api_key: None,
+                reasoning_effort: crate::config::ReasoningEffort::Auto,
             },
         )
         .unwrap();
@@ -377,7 +432,8 @@ fn folder_roots_migrate_legacy_strings_and_keep_id_when_edited() {
     let moved = fixture.path().join("moved");
     fs::create_dir_all(&first).unwrap();
     fs::create_dir_all(&moved).unwrap();
-    let legacy: FolderRoot = serde_json::from_value(serde_json::json!(first.display().to_string())).unwrap();
+    let legacy: FolderRoot =
+        serde_json::from_value(serde_json::json!(first.display().to_string())).unwrap();
     let mut store = SettingsStore::load(fixture.path(), fixture.path().join("sessions")).unwrap();
     let mut input = update_input(&store);
     input.repository_mode = "folder".into();
@@ -385,10 +441,16 @@ fn folder_roots_migrate_legacy_strings_and_keep_id_when_edited() {
     store.update(input).unwrap();
     let mut input = update_input(&store);
     input.repository_mode = "folder".into();
-    input.repository_roots = vec![FolderRoot { id: legacy.id.clone(), path: moved.display().to_string() }];
+    input.repository_roots = vec![FolderRoot {
+        id: legacy.id.clone(),
+        path: moved.display().to_string(),
+    }];
     let updated = store.update(input).unwrap();
     assert_eq!(updated.repository_roots[0].id, legacy.id);
-    assert_eq!(updated.repository_roots[0].path, moved.canonicalize().unwrap().display().to_string());
+    assert_eq!(
+        updated.repository_roots[0].path,
+        moved.canonicalize().unwrap().display().to_string()
+    );
     drop(store);
     let reloaded = SettingsStore::load(fixture.path(), fixture.path().join("sessions")).unwrap();
     assert_eq!(reloaded.config().repository_roots[0].id, legacy.id);

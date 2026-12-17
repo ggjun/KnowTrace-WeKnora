@@ -236,11 +236,14 @@ export interface RuleResult {
   error: string | null;
 }
 
+export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high' | 'xhigh';
+
 export interface ServiceConfig {
   provider?: ServiceProvider | null;
   baseUrl: string;
   model: string;
   hasApiKey: boolean;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export interface ServiceInput {
@@ -248,6 +251,7 @@ export interface ServiceInput {
   baseUrl: string;
   model: string;
   apiKey?: string;
+  reasoningEffort?: ReasoningEffort;
 }
 
 export type ClientSource = 'codex' | 'codex-cli' | 'codex-app' | 'harness' | 'minimax' | 'gemini' | 'antigravity-cli' | 'antigravity-app';
@@ -278,6 +282,7 @@ export interface AppSettings {
   archiveEnabled: boolean;
   archiveStartedAt: string | null;
   runInBackground: boolean;
+  generationTimeoutSeconds?: number;
   chatBackend?: ChatBackend;
   codexCliPath?: string;
   codexCliModel?: string;
@@ -296,6 +301,7 @@ export interface SettingsInput {
   archiveSources: ArchiveSource[];
   archiveEnabled: boolean;
   runInBackground: boolean;
+  generationTimeoutSeconds: number;
   chatBackend?: ChatBackend;
   codexCliPath?: string;
   codexCliModel?: string;

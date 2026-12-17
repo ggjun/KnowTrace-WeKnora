@@ -169,6 +169,7 @@ fn serve_bodies(
             base_url: format!("http://{address}/v1/"),
             model: "test-model".into(),
             api_key: "test-only-key".into(),
+            reasoning_effort: Default::default(),
         },
         receiver,
     )
@@ -322,8 +323,24 @@ async fn test_connection_uses_configured_chat_endpoint() {
     assert_eq!(request.path, "/v1/chat/completions");
     assert_eq!(request.body["max_completion_tokens"], 1024);
     assert!(request.body.get("max_tokens").is_none());
+    assert!(request.body.get("reasoning_effort").is_none());
     assert_eq!(result.input_tokens, 4);
     assert!(result.usage_reported);
+}
+
+#[tokio::test]
+async fn test_connection_sends_configured_reasoning_effort() {
+    let (mut service, request) = serve(
+        200,
+        json!({"choices":[{"message":{"content":"{\"memories\":[]}"}}]}),
+    );
+    service.reasoning_effort = crate::config::ReasoningEffort::High;
+
+    test_connection(&service, ServiceKind::Chat).await.unwrap();
+
+    let request = request.recv().unwrap();
+    assert_eq!(request.path, "/v1/chat/completions");
+    assert_eq!(request.body["reasoning_effort"], "high");
 }
 
 #[tokio::test]
@@ -544,8 +561,14 @@ fn minimax_official_endpoints_and_fenced_json() {
     assert!(is_minimax_endpoint("https://api.minimax.cn/v1"));
     assert!(is_minimax_endpoint("https://api.minimax.io/v1"));
     assert!(!is_minimax_endpoint("https://api.minimax.io.example/v1"));
-    assert_eq!(unfenced_json("\n```json\n{\"memories\": []}\n```\n"), "{\"memories\": []}");
-    assert_eq!(unfenced_json("说明\n```json\n{}\n```"), "说明\n```json\n{}\n```");
+    assert_eq!(
+        unfenced_json("\n```json\n{\"memories\": []}\n```\n"),
+        "{\"memories\": []}"
+    );
+    assert_eq!(
+        unfenced_json("说明\n```json\n{}\n```"),
+        "说明\n```json\n{}\n```"
+    );
 }
 
 #[test]
@@ -581,7 +604,8 @@ fn live_prompt_quality_and_cost_comparison() {
         ..Default::default()
     }];
     let (optimized, _) = extraction_prompt(&turn, &topics);
-    let comparison_dir = std::path::PathBuf::from(std::env::var("KNOWTRACE_TEST_COMPARISON_DIR").unwrap());
+    let comparison_dir =
+        std::path::PathBuf::from(std::env::var("KNOWTRACE_TEST_COMPARISON_DIR").unwrap());
     let old = std::fs::read_to_string(comparison_dir.join("baseline-prompt.txt")).unwrap();
     let (user, _) = bounded_material(&turn.user_text, 8_000);
     let (assistant, _) = bounded_material(&turn.assistant_text, 16_000);

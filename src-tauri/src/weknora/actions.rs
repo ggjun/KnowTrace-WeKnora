@@ -1,20 +1,40 @@
 use super::{
     generation,
     history::{Batch, Item, DIRECTORY},
+    recycle_bin::{RecycleReason, RecycledItem},
     AppState, Draft, HISTORY_WRITE,
 };
+use chrono::Utc;
 use serde::Deserialize;
 use std::{fs, path::Path};
 use tauri::{ipc::Channel, State};
 use tauri_plugin_opener::OpenerExt;
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Action {
     Merge,
     Expand,
-    Focus,
     Delete,
+}
+
+impl From<Action> for RecycleReason {
+    fn from(action: Action) -> Self {
+        match action {
+            Action::Merge => Self::Merge,
+            Action::Expand => Self::Expand,
+            Action::Delete => Self::Delete,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProcessOptions {
+    action: Action,
+    instruction: String,
+    use_model: bool,
+    recycle_originals: bool,
 }
 
 #[derive(Deserialize)]
@@ -32,38 +52,53 @@ fn checked_batch(root: &Path, id: &str, selected: &[Selection]) -> Result<Batch,
             .windows(2)
             .any(|pair| pair[0].index >= pair[1].index)
     {
-        return Err("请重新勾选资料".into());
+        return Err("请重新勾选知识".into());
     }
     let batch = Batch::load(root, id)?;
     for selection in selected {
         let item = batch
             .items
             .get(selection.index)
-            .ok_or("资料已删除，请重新打开处理记录")?;
+            .ok_or("知识已删除，请重新打开转换记录")?;
         let receipt = item
             .upload
             .as_ref()
             .and_then(|u| u.document.as_ref())
             .map(|d| &d.id);
         if item.draft != selection.draft || receipt != selection.document_id.as_ref() {
-            return Err("资料或推送状态已变更，请重新打开处理记录核对".into());
+            return Err("知识或推送状态已变更，请重新打开转换记录核对".into());
         }
     }
     Ok(batch)
 }
 
-/// 反序删除，最后一份移除时同步清理本机批次。此路径不请求 WeKnora。
-fn remove(root: &Path, mut batch: Batch, selected: &[Selection]) -> Result<Option<Batch>, String> {
-    for entry in selected.iter().rev() {
-        batch.items.remove(entry.index);
+/// 在同一次磁盘写入中回收原稿并追加新稿，生成失败时不会改动原稿。
+fn save_results(
+    root: &Path,
+    mut batch: Batch,
+    selected: &[Selection],
+    drafts: Vec<Draft>,
+    recycle: Option<RecycleReason>,
+) -> Result<Option<Batch>, String> {
+    if let Some(reason) = recycle {
+        let now = Utc::now();
+        let mut positions = selected.iter().map(|entry| entry.index).peekable();
+        let mut kept = Vec::with_capacity(batch.items.len() - selected.len() + drafts.len());
+        for (index, item) in batch.items.into_iter().enumerate() {
+            if positions.next_if_eq(&index).is_some() {
+                batch.recycled.push(RecycledItem::new(item, reason, now));
+            } else {
+                kept.push(item);
+            }
+        }
+        batch.items = kept;
     }
-    if batch.items.is_empty() {
-        fs::remove_file(Batch::path(root, &batch.id)?)
-            .map_err(|e| format!("删除本机批次失败：{e}"))?;
-        return Ok(None);
-    }
+    batch.items.extend(drafts.into_iter().map(|draft| Item {
+        draft,
+        upload: None,
+    }));
     batch.save(root)?;
-    Ok(Some(batch))
+    Ok((!batch.items.is_empty()).then_some(batch))
 }
 
 #[tauri::command]
@@ -71,12 +106,12 @@ pub(crate) async fn weknora_process(
     state: State<'_, AppState>,
     id: String,
     selected: Vec<Selection>,
-    action: Action,
-    instruction: String,
-    progress: Channel<String>,
+    options: ProcessOptions,
+    progress: Channel<usize>,
 ) -> Result<Option<Batch>, String> {
     let root = &state.data_directory;
-    let instruction = instruction.trim();
+    let action = options.action;
+    let instruction = options.instruction.trim();
     if instruction.chars().count() > 2000 {
         return Err("编辑要求不能超过 2000 个字符".into());
     }
@@ -84,43 +119,55 @@ pub(crate) async fn weknora_process(
         let _guard = HISTORY_WRITE.lock().await;
         let batch = checked_batch(root, &id, &selected)?;
         if matches!(action, Action::Delete) {
-            return remove(root, batch, &selected);
+            return save_results(root, batch, &selected, Vec::new(), Some(action.into()));
         }
     }
-    // 推理期间允许其他批次继续查询。所有输出完成后一次保存，原有版本和回执保持不变。
-    let mut results = Vec::new();
-    if matches!(action, Action::Merge) {
-        results.push(generation::merge(
+    // 模型请求期间不占用处理记录的写锁，保存前重新校验所选资料。
+    let drafts = if matches!(action, Action::Merge) && !options.use_model {
+        vec![generation::merge(
             instruction,
             selected.iter().map(|s| &s.draft),
-        )?);
+        )?]
     } else {
         let service = generation::chat_service(&state)?;
-        let focus = matches!(action, Action::Focus);
-        if focus && instruction.is_empty() {
-            return Err("请填写希望保留的主题".into());
-        }
+        let timeout = generation::model_timeout(&state)?;
         super::cancellable(async {
+            if matches!(action, Action::Merge) {
+                let _ = progress.send(0);
+                let merged = generation::merge_with_model(
+                    &service,
+                    instruction,
+                    selected.iter().map(|entry| &entry.draft),
+                    timeout,
+                    &|_| {},
+                )
+                .await?;
+                return Ok(vec![merged]);
+            }
+            let mut results = Vec::new();
             for (i, entry) in selected.iter().enumerate() {
-                let _ = progress.send(format!("正在处理第 {} / {} 份资料", i + 1, selected.len()));
+                let _ = progress.send(i);
                 results.push(
-                    generation::revise(&service, &entry.draft, focus, instruction)
-                        .await
-                        .map_err(|e| format!("第 {} 份处理失败，{e}。本次未写入新稿", i + 1))?,
+                    generation::optimize(&service, &entry.draft, instruction, timeout, &|_| {
+                        let _ = progress.send(i);
+                    })
+                    .await
+                    .map_err(|e| format!("第 {} 份处理失败，{e}。本次未写入新稿", i + 1))?,
                 );
             }
-            Ok::<_, String>(())
+            Ok::<_, String>(results)
         })
-        .await??;
-    }
+        .await??
+    };
     let _guard = HISTORY_WRITE.lock().await;
-    let mut batch = checked_batch(root, &id, &selected)?;
-    batch.items.extend(results.into_iter().map(|draft| Item {
-        draft,
-        upload: None,
-    }));
-    batch.save(root)?;
-    Ok(Some(batch))
+    let batch = checked_batch(root, &id, &selected)?;
+    save_results(
+        root,
+        batch,
+        &selected,
+        drafts,
+        options.recycle_originals.then(|| action.into()),
+    )
 }
 
 #[tauri::command]
@@ -143,8 +190,8 @@ pub(crate) async fn weknora_clear_failure(
     let _guard = HISTORY_WRITE.lock().await;
     let root = &state.data_directory;
     let batch = Batch::load(root, &id)?;
-    if batch.error.is_none() || !batch.items.is_empty() {
-        return Err("只能清理没有资料的失败记录".into());
+    if batch.error.is_none() || !batch.items.is_empty() || !batch.recycled.is_empty() {
+        return Err("只能清理未生成知识的失败记录".into());
     }
     fs::remove_file(Batch::path(root, &id)?).map_err(|e| format!("清理失败记录出错：{e}"))
 }
@@ -153,7 +200,7 @@ pub(crate) async fn weknora_clear_failure(
 mod tests {
     use super::*;
     #[test]
-    fn deletion_checks_snapshot_and_cleans_last_local_file() {
+    fn recycling_checks_snapshot_and_hides_a_batch_without_active_items() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let mut batch = Batch::new(vec![]);
@@ -182,11 +229,23 @@ mod tests {
         entries[0].document_id = None;
         let mut middle = entries.remove(1);
         let batch = checked_batch(root, &id, &entries).unwrap();
-        let batch = remove(root, batch, &entries).unwrap().unwrap();
+        let batch = save_results(root, batch, &entries, vec![], Some(RecycleReason::Delete))
+            .unwrap()
+            .unwrap();
         assert_eq!(batch.items[0].draft.title, "1");
         assert!(checked_batch(root, &id, &entries).is_err());
         middle.index = 0;
-        assert!(remove(root, batch, &[middle]).unwrap().is_none());
-        assert!(!Batch::path(root, &id).unwrap().exists());
+        assert!(
+            save_results(root, batch, &[middle], vec![], Some(RecycleReason::Delete))
+                .unwrap()
+                .is_none()
+        );
+        let stored = Batch::load(root, &id).unwrap();
+        assert_eq!(stored.recycled.len(), 3);
+        assert!(crate::weknora::history::list(root).unwrap().is_empty());
+        assert!(serde_json::to_value(stored)
+            .unwrap()
+            .get("recycled")
+            .is_none());
     }
 }

@@ -276,6 +276,7 @@ async fn fixed_corpus_http_and_single_save_acceptance() {
         base_url: "https://api.openai.com/v1".into(),
         model: "text-embedding-3-small".into(),
         api_key: String::new(),
+        reasoning_effort: crate::config::ReasoningEffort::Auto,
     };
     let mut reports = Vec::new();
     for count in [1000, 10000] {
@@ -297,19 +298,29 @@ async fn fixed_corpus_http_and_single_save_acceptance() {
                     base_url: credentials.base_url.clone(),
                     model: "unused".into(),
                     api_key: None,
+                    reasoning_effort: crate::config::ReasoningEffort::Auto,
                 },
                 embedding: ServiceInput {
                     provider: None,
                     base_url: credentials.base_url.clone(),
                     model: credentials.model.clone(),
                     api_key: None,
+                    reasoning_effort: crate::config::ReasoningEffort::Auto,
                 },
                 codex_directory: base.join("codex").display().to_string(),
                 harness_directory: base.join("harness").display().to_string(),
-                chat_backend: "api".into(), codex_cli_path: String::new(), codex_cli_model: String::new(), minimax_cli: Default::default(), gemini_cli: Default::default(), antigravity_cli: Default::default(), repository_mode: "git".into(), repository_roots: Vec::new(),
-            archive_sources: vec!["codex".into()],
+                chat_backend: "api".into(),
+                codex_cli_path: String::new(),
+                codex_cli_model: String::new(),
+                minimax_cli: Default::default(),
+                gemini_cli: Default::default(),
+                antigravity_cli: Default::default(),
+                repository_mode: "git".into(),
+                repository_roots: Vec::new(),
+                archive_sources: vec!["codex".into()],
                 archive_enabled: false,
                 run_in_background: false,
+                generation_timeout_seconds: 300,
             })
             .unwrap();
         let mut new_client = Client::start(&config, &current, project.as_path()).await;

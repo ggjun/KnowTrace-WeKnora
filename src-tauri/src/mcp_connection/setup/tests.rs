@@ -39,8 +39,12 @@ fn antigravity_preserves_other_servers_and_writes_streamable_http() {
     let staged = preview(&target, ENDPOINT).unwrap();
     assert!(staged.snippet.contains("serverUrl"));
     assert_eq!(fs::read_to_string(&path).unwrap(), existing);
-    assert_eq!(apply(&target, ENDPOINT, &staged.revision).unwrap().action, "configured");
-    let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        apply(&target, ENDPOINT, &staged.revision).unwrap().action,
+        "configured"
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved["mcpServers"]["knowtrace"]["serverUrl"], ENDPOINT);
     assert_eq!(saved["mcpServers"]["existing"]["command"], "tool");
     assert_eq!(saved["vendorSetting"], true);

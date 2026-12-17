@@ -147,7 +147,10 @@ pub fn models(path: &str) -> Result<Vec<String>, String> {
 }
 
 pub fn extract(path: &str, model: &str, prompt: &str) -> Result<CliExtraction, CliError> {
-    let temp = tempfile::Builder::new().prefix("knowtrace-minimax-").tempdir().map_err(|e| e.to_string())?;
+    let temp = tempfile::Builder::new()
+        .prefix("knowtrace-minimax-")
+        .tempdir()
+        .map_err(|e| e.to_string())?;
     let mut input = tempfile::tempfile_in(temp.path()).map_err(|e| e.to_string())?;
     input
         .write_all(json!({"prompt": prompt}).to_string().as_bytes())

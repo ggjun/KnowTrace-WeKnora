@@ -1,4 +1,4 @@
-import type { ServiceConfig, ServiceInput, ServiceProvider } from './types';
+import type { ReasoningEffort, ServiceConfig, ServiceInput, ServiceProvider } from './types';
 
 export type ServiceKind = 'chat' | 'embedding';
 export interface ServiceDraft {
@@ -7,6 +7,19 @@ export interface ServiceDraft {
   model: string;
   apiKey: string;
   clearKey: boolean;
+  reasoningEffort?: ReasoningEffort;
+}
+
+export const reasoningEffortOptions: Array<{ value: ReasoningEffort; label: string }> = [
+  { value: 'auto', label: '自动（服务默认）' },
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'xhigh', label: '极高' },
+];
+
+export function supportsReasoningEffort(provider: ServiceProvider): boolean {
+  return provider === 'openai' || provider === 'custom' || provider === 'aihubmix';
 }
 
 export const miniMaxEndpoints = [
@@ -158,6 +171,7 @@ export function createServiceDraft(kind: ServiceKind, saved?: ServiceConfig, pro
     model: saved?.model ?? modelPresets[kind][selected][0]?.value ?? '',
     apiKey: '',
     clearKey: false,
+    ...(kind === 'chat' && supportsReasoningEffort(selected) ? { reasoningEffort: saved?.reasoningEffort ?? 'auto' } : {}),
   };
 }
 
@@ -169,5 +183,6 @@ export function serviceInput(draft: ServiceDraft, saved: ServiceConfig): Service
     baseUrl: draft.baseUrl.trim(),
     model: draft.model.trim(),
     ...(draft.clearKey || key || (!sameEndpoint && saved.hasApiKey) ? { apiKey: key } : {}),
+    ...(draft.reasoningEffort ? { reasoningEffort: draft.reasoningEffort } : {}),
   };
 }

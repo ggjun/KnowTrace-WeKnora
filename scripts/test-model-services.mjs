@@ -5,9 +5,13 @@ const saved = { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', has
 const existing = createServiceDraft('chat', saved);
 assert.equal(existing.provider, 'openai');
 assert.equal(existing.model, saved.model);
+assert.equal(existing.reasoningEffort, 'auto');
 assert.equal(serviceInput(existing, saved).apiKey, undefined);
+assert.equal(serviceInput(existing, saved).reasoningEffort, 'auto');
 existing.model = 'gpt-6.2-sol';
 assert.equal(serviceInput(existing, saved).apiKey, undefined);
+existing.reasoningEffort = 'high';
+assert.equal(serviceInput(existing, saved).reasoningEffort, 'high');
 existing.clearKey = true;
 assert.equal(serviceInput(existing, saved).apiKey, '');
 
@@ -34,7 +38,10 @@ assert.equal(serviceInput(miniMax, international).apiKey, '');
 const custom = createServiceDraft('embedding', { ...saved, baseUrl: 'http://localhost:1234/v1', model: 'local-embed' });
 assert.equal(custom.provider, 'custom');
 assert.equal(custom.model, 'local-embed');
+assert.equal(custom.reasoningEffort, undefined);
+assert.equal(serviceInput(custom, saved).reasoningEffort, undefined);
 assert.equal(createServiceDraft('chat').model, 'gpt-6.2-astra');
+assert.equal(createServiceDraft('chat').reasoningEffort, 'auto');
 assert.equal(createServiceDraft('embedding').model, 'text-embedding-3-large');
 assert.deepEqual(chatModels.openai.map(model => model.value), ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra']);
 console.log('模型预设、AiHubMix、Key 指南、旧配置保留与跨服务密钥隔离检查通过');

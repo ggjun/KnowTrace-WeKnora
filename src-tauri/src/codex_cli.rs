@@ -365,7 +365,11 @@ fn prepare_home_from(source: &Path, destination: &Path) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-pub(crate) fn extract_process(path: &Path, model: &str, prompt: &str) -> Result<CliExtraction, CliError> {
+pub(crate) fn extract_process(
+    path: &Path,
+    model: &str,
+    prompt: &str,
+) -> Result<CliExtraction, CliError> {
     let temp = tempfile::tempdir().map_err(|e| CliError::from(e.to_string()))?;
     let home = temp.path().join("home");
     prepare_home(&home).map_err(CliError::from)?;

@@ -1,7 +1,11 @@
 use super::{MemoryRecord, Vault};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, BTreeSet}, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 pub fn initialize(db: &Connection, root: &Path) -> Result<(), String> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS knowledge_topics (
@@ -84,75 +88,146 @@ pub fn sync(db: &Connection, root: &Path) -> Result<Vec<String>, String> {
     Ok(warnings)
 }
 
-fn repository_topic_files(root: &Path, repository_id: &str) -> Result<Vec<(std::path::PathBuf, super::Document)>, String> {
+fn repository_topic_files(
+    root: &Path,
+    repository_id: &str,
+) -> Result<Vec<(std::path::PathBuf, super::Document)>, String> {
     let mut files = Vec::new();
     for entry in fs::read_dir(root.join(".aimemory/topics")).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
-        if !path.is_file() || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("md")) { continue; }
+        if !path.is_file()
+            || !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        {
+            continue;
+        }
         let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
         if let Ok(document) = super::parse_document_text(&raw) {
-            if super::field(&document.meta, "repository_id").as_deref() == Some(repository_id) { files.push((path, document)); }
+            if super::field(&document.meta, "repository_id").as_deref() == Some(repository_id) {
+                files.push((path, document));
+            }
         }
     }
     Ok(files)
 }
 
-pub(super) fn update_repository(db: &mut Connection, root: &Path, old_id: &str, new_id: &str, revisions: &BTreeMap<String, (String, String)>) -> Result<(), String> {
+pub(super) fn update_repository(
+    db: &mut Connection,
+    root: &Path,
+    old_id: &str,
+    new_id: &str,
+    revisions: &BTreeMap<String, (String, String)>,
+) -> Result<(), String> {
     for (path, mut document) in repository_topic_files(root, old_id)? {
         super::set(&mut document.meta, "repository_id", &new_id)?;
-        if let Some(serde_yaml_ng::Value::Sequence(members)) = document.meta.get_mut(serde_yaml_ng::Value::String("members".into())) {
+        if let Some(serde_yaml_ng::Value::Sequence(members)) = document
+            .meta
+            .get_mut(serde_yaml_ng::Value::String("members".into()))
+        {
             for member in members {
                 if let serde_yaml_ng::Value::Mapping(member) = member {
                     if let Some(id) = super::field(member, "memory_id") {
                         if let Some((old, new)) = revisions.get(&id) {
-                            if super::field(member, "source_revision").as_deref() == Some(old) { super::set(member, "source_revision", new)?; }
+                            if super::field(member, "source_revision").as_deref() == Some(old) {
+                                super::set(member, "source_revision", new)?;
+                            }
                         }
                     }
                 }
             }
         }
-        let text = format!("---\n{}---\n{}", serde_yaml_ng::to_string(&document.meta).map_err(|e| e.to_string())?, document.markdown);
+        let text = format!(
+            "---\n{}---\n{}",
+            serde_yaml_ng::to_string(&document.meta).map_err(|e| e.to_string())?,
+            document.markdown
+        );
         super::write_atomic(&path, text.as_bytes())?;
     }
     let drafts = {
-        let mut statement = db.prepare("SELECT id,members FROM knowledge_topic_drafts WHERE repository_id=?1").map_err(|e| e.to_string())?;
-        let rows = statement.query_map([old_id], |row| Ok((row.get::<_, String>(0)?,row.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?
+        let mut statement = db
+            .prepare("SELECT id,members FROM knowledge_topic_drafts WHERE repository_id=?1")
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map([old_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
     };
     let tasks = {
         let mut statement = db.prepare("SELECT id,input FROM knowledge_topic_tasks WHERE topic_id IN (SELECT id FROM knowledge_topics WHERE repository_id=?1)").map_err(|e| e.to_string())?;
-        let rows = statement.query_map([old_id], |row| Ok((row.get::<_, String>(0)?,row.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?
+        let rows = statement
+            .query_map([old_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
     };
     let tx = db.transaction().map_err(|e| e.to_string())?;
     for (id, (old, new)) in revisions {
         tx.execute("UPDATE knowledge_topic_members SET source_revision=?3 WHERE memory_id=?1 AND source_revision=?2 AND topic_id IN (SELECT id FROM knowledge_topics WHERE repository_id=?4)", params![id,old,new,old_id]).map_err(|e| e.to_string())?;
     }
     for (id, json) in drafts {
-        let (ids, mut saved): (Vec<String>, Vec<String>) = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        let (ids, mut saved): (Vec<String>, Vec<String>) =
+            serde_json::from_str(&json).map_err(|e| e.to_string())?;
         for (memory_id, revision) in ids.iter().zip(saved.iter_mut()) {
-            if let Some((old, new)) = revisions.get(memory_id) { if revision == old { revision.clone_from(new); } }
+            if let Some((old, new)) = revisions.get(memory_id) {
+                if revision == old {
+                    revision.clone_from(new);
+                }
+            }
         }
-        tx.execute("UPDATE knowledge_topic_drafts SET members=?2 WHERE id=?1", params![id,serde_json::to_string(&(ids,saved)).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE knowledge_topic_drafts SET members=?2 WHERE id=?1",
+            params![
+                id,
+                serde_json::to_string(&(ids, saved)).map_err(|e| e.to_string())?
+            ],
+        )
+        .map_err(|e| e.to_string())?;
     }
     for (id, json) in tasks {
         let mut input: TaskInput = serde_json::from_str(&json).map_err(|e| e.to_string())?;
         for member in &mut input.members {
             if let Some((old, new)) = revisions.get(&member.memory_id) {
-                if &member.source_revision == old { member.source_revision.clone_from(new); }
-                if member.current_revision.as_ref() == Some(old) { member.current_revision = Some(new.clone()); }
+                if &member.source_revision == old {
+                    member.source_revision.clone_from(new);
+                }
+                if member.current_revision.as_ref() == Some(old) {
+                    member.current_revision = Some(new.clone());
+                }
             }
         }
         let serialized = serde_json::to_string(&input).map_err(|e| e.to_string())?;
         let hash = blake3::hash(serialized.as_bytes()).to_hex().to_string();
-        tx.execute("UPDATE knowledge_topic_tasks SET input=?2,input_hash=?3 WHERE id=?1", params![id,serialized,hash]).map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE knowledge_topic_tasks SET input=?2,input_hash=?3 WHERE id=?1",
+            params![id, serialized, hash],
+        )
+        .map_err(|e| e.to_string())?;
     }
-    tx.execute("UPDATE knowledge_topics SET repository_id=?2 WHERE repository_id=?1", params![old_id,new_id]).map_err(|e| e.to_string())?;
-    tx.execute("UPDATE knowledge_topic_drafts SET repository_id=?2 WHERE repository_id=?1", params![old_id,new_id]).map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE knowledge_topics SET repository_id=?2 WHERE repository_id=?1",
+        params![old_id, new_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "UPDATE knowledge_topic_drafts SET repository_id=?2 WHERE repository_id=?1",
+        params![old_id, new_id],
+    )
+    .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
 }
 
-pub(super) fn trash_repository_files(db: &Connection, root: &Path, repository_id: &str, trash: &Path) -> Result<(), String> {
+pub(super) fn trash_repository_files(
+    db: &Connection,
+    root: &Path,
+    repository_id: &str,
+    trash: &Path,
+) -> Result<(), String> {
     let datasets = [
         ("topics", "SELECT COALESCE(json_group_array(json_object('id',id,'repository_id',repository_id,'title',title,'content',content,'revision',revision,'owner',owner,'updated_at',updated_at)),'[]') FROM knowledge_topics WHERE repository_id=?1"),
         ("members", "SELECT COALESCE(json_group_array(json_object('topic_id',topic_id,'memory_id',memory_id,'source_revision',source_revision)),'[]') FROM knowledge_topic_members WHERE topic_id IN (SELECT id FROM knowledge_topics WHERE repository_id=?1)"),
@@ -164,10 +239,18 @@ pub(super) fn trash_repository_files(db: &Connection, root: &Path, repository_id
     ];
     let mut backup = serde_json::Map::new();
     for (name, sql) in datasets {
-        let json: String = db.query_row(sql, [repository_id], |row| row.get(0)).map_err(|e| e.to_string())?;
-        backup.insert(name.into(), serde_json::from_str(&json).map_err(|e| e.to_string())?);
+        let json: String = db
+            .query_row(sql, [repository_id], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        backup.insert(
+            name.into(),
+            serde_json::from_str(&json).map_err(|e| e.to_string())?,
+        );
     }
-    super::write_atomic(&trash.join("topic-data.json"), &serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?)?;
+    super::write_atomic(
+        &trash.join("topic-data.json"),
+        &serde_json::to_vec_pretty(&backup).map_err(|e| e.to_string())?,
+    )?;
     for (path, _) in repository_topic_files(root, repository_id)? {
         let destination = trash.join("topics").join(path.file_name().unwrap());
         fs::create_dir_all(destination.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -176,7 +259,10 @@ pub(super) fn trash_repository_files(db: &Connection, root: &Path, repository_id
     Ok(())
 }
 
-pub(super) fn delete_repository_records(tx: &rusqlite::Transaction<'_>, repository_id: &str) -> Result<(), String> {
+pub(super) fn delete_repository_records(
+    tx: &rusqlite::Transaction<'_>,
+    repository_id: &str,
+) -> Result<(), String> {
     for sql in [
         "DELETE FROM knowledge_topic_task_claims WHERE task_id IN (SELECT id FROM knowledge_topic_tasks WHERE topic_id IN (SELECT id FROM knowledge_topics WHERE repository_id=?1))",
         "DELETE FROM knowledge_topic_task_turns WHERE task_id IN (SELECT id FROM knowledge_topic_tasks WHERE topic_id IN (SELECT id FROM knowledge_topics WHERE repository_id=?1))",
@@ -884,7 +970,7 @@ impl Vault {
         memories: &[super::MemorySummary],
         max_chars: usize,
     ) -> Result<CompactContext, String> {
-        self.compact_project_context(&[repository_id],query,memories,max_chars)
+        self.compact_project_context(&[repository_id], query, memories, max_chars)
     }
 
     pub(crate) fn compact_project_context(

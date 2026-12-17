@@ -594,7 +594,8 @@ pub fn resolve_repository<'a>(
             .iter()
             .filter(|repository| {
                 if let Some(remote) = &remote {
-                    repository.basis == "git" && normalize_remote(&repository.remote).ok().as_ref() == Some(remote)
+                    repository.basis == "git"
+                        && normalize_remote(&repository.remote).ok().as_ref() == Some(remote)
                 } else {
                     repository.name == selector
                 }
@@ -667,30 +668,59 @@ impl ServerHandler for MemoryServer {
     ) -> Result<CallToolResponse, ErrorData> {
         let arguments = Value::Object(request.arguments.unwrap_or_default());
         let result = match request.name.as_ref() {
-            name if project_tasks::NAMES.contains(&name) => project_tasks::call(self, name, arguments),
+            name if project_tasks::NAMES.contains(&name) => {
+                project_tasks::call(self, name, arguments)
+            }
             "propose_topic" => {
-                let arguments: crate::storage::TopicDraftInput = serde_json::from_value(arguments).map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
-                self.vault_root().and_then(|root| self.with_vault(&root, |vault| crate::topics::propose_topic(vault, arguments))).map_err(tool_error)
+                let arguments: crate::storage::TopicDraftInput = serde_json::from_value(arguments)
+                    .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
+                self.vault_root()
+                    .and_then(|root| {
+                        self.with_vault(&root, |vault| {
+                            crate::topics::propose_topic(vault, arguments)
+                        })
+                    })
+                    .map_err(tool_error)
             }
             "claim_memory_task" => {
-                let arguments: crate::topics::ClaimArguments = serde_json::from_value(arguments).map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
-                self.vault_root().and_then(|root| self.with_vault(&root, |vault| crate::topics::claim_memory_task(vault, arguments))).map_err(tool_error)
+                let arguments: crate::topics::ClaimArguments = serde_json::from_value(arguments)
+                    .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
+                self.vault_root()
+                    .and_then(|root| {
+                        self.with_vault(&root, |vault| {
+                            crate::topics::claim_memory_task(vault, arguments)
+                        })
+                    })
+                    .map_err(tool_error)
             }
             "submit_memory_task" => {
-                let arguments: crate::topics::SubmitArguments = serde_json::from_value(arguments).map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
-                self.vault_root().and_then(|root| self.with_vault(&root, |vault| crate::topics::submit_memory_task(vault, arguments))).map_err(tool_error)
+                let arguments: crate::topics::SubmitArguments =
+                    serde_json::from_value(arguments)
+                        .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
+                self.vault_root()
+                    .and_then(|root| {
+                        self.with_vault(&root, |vault| {
+                            crate::topics::submit_memory_task(vault, arguments)
+                        })
+                    })
+                    .map_err(tool_error)
             }
             "submit_memory" => {
                 let arguments: SubmitArguments = serde_json::from_value(arguments)
                     .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
-                self.vault_root().and_then(|root| {
-                    self.with_vault(&root, |_| Ok(()))?;
-                    if !Path::new(&arguments.cwd).is_absolute() || !Path::new(&arguments.cwd).is_dir() {
-                        return Err("cwd 必须是存在的绝对目录".into());
-                    }
-                    let receipt = Pipeline::open(&root)?.submit_memory(&arguments.cwd, &arguments.memories)?;
-                    Ok(json!({"receipt": receipt, "status": "received"}))
-                }).map_err(tool_error)
+                self.vault_root()
+                    .and_then(|root| {
+                        self.with_vault(&root, |_| Ok(()))?;
+                        if !Path::new(&arguments.cwd).is_absolute()
+                            || !Path::new(&arguments.cwd).is_dir()
+                        {
+                            return Err("cwd 必须是存在的绝对目录".into());
+                        }
+                        let receipt = Pipeline::open(&root)?
+                            .submit_memory(&arguments.cwd, &arguments.memories)?;
+                        Ok(json!({"receipt": receipt, "status": "received"}))
+                    })
+                    .map_err(tool_error)
             }
             "search_memories" => {
                 self.search(
@@ -705,8 +735,12 @@ impl ServerHandler for MemoryServer {
                 self.vault_root()
                     .and_then(|root| {
                         self.with_vault(&root, |vault| {
-                            if arguments.id.starts_with("TOP-") { crate::topics::topic_sections(vault, &arguments.id) }
-                            else { serde_json::to_value(list_sections_request(vault, arguments)?).map_err(|error| error.to_string()) }
+                            if arguments.id.starts_with("TOP-") {
+                                crate::topics::topic_sections(vault, &arguments.id)
+                            } else {
+                                serde_json::to_value(list_sections_request(vault, arguments)?)
+                                    .map_err(|error| error.to_string())
+                            }
                         })
                     })
                     .map_err(tool_error)
@@ -715,10 +749,16 @@ impl ServerHandler for MemoryServer {
                 let arguments: ReadMemoryRequest = serde_json::from_value(arguments)
                     .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
                 self.vault_root()
-                    .and_then(|root| self.with_vault(&root, |vault| {
-                        if arguments.id.starts_with("TOP-") { crate::topics::read_topic(vault, arguments) }
-                        else { serde_json::to_value(read_memory(vault, arguments)?).map_err(|error| error.to_string()) }
-                    }))
+                    .and_then(|root| {
+                        self.with_vault(&root, |vault| {
+                            if arguments.id.starts_with("TOP-") {
+                                crate::topics::read_topic(vault, arguments)
+                            } else {
+                                serde_json::to_value(read_memory(vault, arguments)?)
+                                    .map_err(|error| error.to_string())
+                            }
+                        })
+                    })
                     .map_err(tool_error)
             }
             _ => return Err(ErrorData::invalid_params("Unknown KnowTrace tool", None)),

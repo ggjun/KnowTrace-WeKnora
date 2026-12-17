@@ -1,9 +1,11 @@
 use rmcp::transport::{
-    async_rw::AsyncRwTransport,
-    streamable_http_client::StreamableHttpClientTransportConfig,
-    stdio, StreamableHttpClientTransport, Transport,
+    async_rw::AsyncRwTransport, stdio, streamable_http_client::StreamableHttpClientTransportConfig,
+    StreamableHttpClientTransport, Transport,
 };
-use std::{fs, io, path::{Path, PathBuf}};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 pub fn launch_command(executable: &Path, endpoint: &str) -> Result<String, String> {
     let url = url::Url::parse(endpoint).map_err(|error| error.to_string())?;
@@ -23,7 +25,12 @@ pub fn export_launcher(folder: &Path) -> Result<PathBuf, String> {
     let mut file = tempfile::NamedTempFile::new_in(folder).map_err(|error| error.to_string())?;
     io::copy(&mut source, &mut file).map_err(|error| error.to_string())?;
     file.as_file()
-        .set_permissions(source.metadata().map_err(|error| error.to_string())?.permissions())
+        .set_permissions(
+            source
+                .metadata()
+                .map_err(|error| error.to_string())?
+                .permissions(),
+        )
         .map_err(|error| error.to_string())?;
     file.persist_noclobber(&path).map_err(|error| {
         if error.error.kind() == io::ErrorKind::AlreadyExists {
@@ -75,11 +82,19 @@ mod tests {
     #[test]
     fn command_quotes_the_application_path_and_uses_the_active_port() {
         assert_eq!(
-            launch_command(Path::new("/Applications/KnowTrace Dev.app/Contents/MacOS/knowtrace"), "http://127.0.0.1:38241/mcp").unwrap(),
+            launch_command(
+                Path::new("/Applications/KnowTrace Dev.app/Contents/MacOS/knowtrace"),
+                "http://127.0.0.1:38241/mcp"
+            )
+            .unwrap(),
             "'/Applications/KnowTrace Dev.app/Contents/MacOS/knowtrace' --gemini-mcp 38241"
         );
         assert_eq!(
-            launch_command(Path::new("/Developer's Apps/KnowTrace"), "http://127.0.0.1:37241/mcp").unwrap(),
+            launch_command(
+                Path::new("/Developer's Apps/KnowTrace"),
+                "http://127.0.0.1:37241/mcp"
+            )
+            .unwrap(),
             "'/Developer'\\''s Apps/KnowTrace' --gemini-mcp 37241"
         );
     }

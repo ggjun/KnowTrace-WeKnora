@@ -1,5 +1,5 @@
 use crate::{
-    config::{validate_service, AppConfig, ServiceInput, ServiceProvider},
+    config::{validate_service, AppConfig, ReasoningEffort, ServiceInput, ServiceProvider},
     storage::{transfer::PreparedMemoryImport, write_atomic, Vault},
     theme::ThemeConfig,
 };
@@ -65,6 +65,8 @@ pub struct PortableService {
     pub provider: Option<ServiceProvider>,
     pub base_url: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "ReasoningEffort::is_auto")]
+    pub reasoning_effort: ReasoningEffort,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -86,11 +88,13 @@ impl PortableConfig {
                 provider: config.chat.provider,
                 base_url: config.chat.base_url.clone(),
                 model: config.chat.model.clone(),
+                reasoning_effort: config.chat.reasoning_effort,
             },
             embedding: PortableService {
                 provider: config.embedding.provider,
                 base_url: config.embedding.base_url.clone(),
                 model: config.embedding.model.clone(),
+                reasoning_effort: ReasoningEffort::Auto,
             },
             archive_enabled: config.archive_enabled,
             keep_in_tray: config.run_in_background,
@@ -99,12 +103,14 @@ impl PortableConfig {
     }
 
     fn validate(mut self) -> Result<Self, String> {
+        self.embedding.reasoning_effort = ReasoningEffort::Auto;
         for service in [&mut self.chat, &mut self.embedding] {
             let normalized = validate_service(
                 &ServiceInput {
                     provider: service.provider,
                     base_url: service.base_url.clone(),
                     model: service.model.clone(),
+                    reasoning_effort: service.reasoning_effort,
                     api_key: None,
                 },
                 false,
@@ -352,6 +358,11 @@ fn config_rows(
             "聊天模型",
             local.chat.model.clone(),
             incoming.chat.model.clone(),
+        ),
+        (
+            "聊天思考强度",
+            local.chat.reasoning_effort.label().into(),
+            incoming.chat.reasoning_effort.label().into(),
         ),
         (
             "向量服务地址",

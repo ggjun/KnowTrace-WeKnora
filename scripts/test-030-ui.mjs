@@ -391,6 +391,9 @@ try {
     onSave: input => saves.push(input),
   });
   await settle();
+  assert.ok(byId(sp.root, 'chat-reasoning-effort'));
+  assert.match(text(byId(sp.root, 'chat-reasoning-effort')), /自动（服务默认）/);
+  assert.equal(byId(sp.root, 'embedding-reasoning-effort'), undefined);
 
   clickNode(byId(sp.root, 'chat-provider-aihubmix')); await settle();
   clickNode(byId(sp.root, 'chat-fetch-models')); await settle();
@@ -455,6 +458,7 @@ try {
 
   clickNode(byId(sp.root, 'chat-provider-minimax')); await settle();
   assert.ok(byId(sp.root, 'minimax-region'));
+  assert.equal(byId(sp.root, 'chat-reasoning-effort'), undefined);
   inputNode(byId(sp.root, 'chat-api-key'), 'minimax-test-key'); await settle();
   clickNode(byId(sp.root, 'minimax-region')); await settle();
   const international = [...nodes(byId(body, 'minimax-region-options'))].find(node => node.props.title === '国际站');
@@ -510,7 +514,29 @@ try {
   assert.deepEqual(saves.at(-1).antigravityCli, { path: '/Users/test-user/.local/bin/agy', model: 'gemini-4-hydrogen-high' });
   clickNode(byId(sp.root, 'chat-backend-api')); await settle();
   assert.equal(text(byId(sp.root, 'test-chat')).trim(), '测试所选模型');
+  clickNode(byId(sp.root, 'chat-provider-custom')); await settle();
+  clickNode(byId(sp.root, 'chat-toggle-manual-model')); await settle();
+  inputNode(byId(sp.root, 'chat-manual-model'), 'gpt-6.2-sol'); await settle();
+  clickNode(byId(sp.root, 'test-chat')); await settle();
+  assert.equal(calls.findLast(call => call.command === 'api_test').args.input.reasoningEffort, 'auto');
+  assert.ok(byId(sp.root, 'chat-test-result'));
+  const effortSelect = byId(sp.root, 'chat-reasoning-effort');
+  assert.ok(effortSelect);
+  clickNode(effortSelect); await settle();
+  const effortMenu = byId(body, 'chat-reasoning-effort-options');
+  assert.ok(effortMenu);
+  clickNode([...nodes(effortMenu)].find(node => node.props.role === 'option' && node.props.title === '高'));
+  await settle();
+  assert.equal(text(byId(sp.root, 'chat-reasoning-effort')), '高');
+  assert.equal(byId(sp.root, 'chat-test-result'), undefined);
+  clickNode(byId(sp.root, 'test-chat')); await settle();
+  const testedChat = calls.findLast(call => call.command === 'api_test').args.input;
+  assert.equal(testedChat.model, 'gpt-6.2-sol');
+  assert.equal(testedChat.reasoningEffort, 'high');
   clickNode(byId(sp.root, 'chat-backend-codexCli')); await settle();
+  assert.equal(byId(sp.root, 'chat-reasoning-effort'), undefined);
+  clickNode(byId(sp.root, 'save-settings')); await settle();
+  assert.equal(saves.at(-1).chat.reasoningEffort, 'high');
   assert.equal(byId(sp.root, 'cli-provider-antigravity').props['aria-pressed'], true);
   assert.match(text(byId(sp.root, 'codex-cli-model')), /gemini-4-hydrogen-high/);
   assert.equal(text(byId(sp.root, 'codex-cli-test')).trim(), '测试所选模型');

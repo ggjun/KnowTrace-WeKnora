@@ -287,7 +287,11 @@ impl Cursor {
     ) -> UsageRecord {
         UsageRecord {
             id: format!("{}:{}:{}", source, self.thread, identity),
-            client: self.codex_surface.unwrap_or(crate::codex::CodexSurface::Unknown).source().into(),
+            client: self
+                .codex_surface
+                .unwrap_or(crate::codex::CodexSurface::Unknown)
+                .source()
+                .into(),
             thread_id: self.thread.clone(),
             turn_id: event
                 .pointer("/payload/turn_id")

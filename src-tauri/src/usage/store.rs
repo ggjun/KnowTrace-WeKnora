@@ -300,10 +300,18 @@ impl Store {
             progress(codex_done + i + 1, codex_total + more_sources);
         }
         for (index, (source, directory)) in directories.external.iter().enumerate() {
-            if let Err(error) = self.scan_external(source, Path::new(directory), full, &mut projects) {
-                errors.push(format!("{}: {error}", crate::external_sessions::client_label(&format!("{source}:"))));
+            if let Err(error) =
+                self.scan_external(source, Path::new(directory), full, &mut projects)
+            {
+                errors.push(format!(
+                    "{}: {error}",
+                    crate::external_sessions::client_label(&format!("{source}:"))
+                ));
             }
-            progress(codex_done + paths.len() + index + 1, codex_total + more_sources);
+            progress(
+                codex_done + paths.len() + index + 1,
+                codex_total + more_sources,
+            );
         }
         self.db
             .execute(
@@ -314,24 +322,56 @@ impl Store {
         Ok(errors)
     }
 
-    fn scan_external(&mut self, source: &str, path: &Path, full: bool, projects: &mut HashMap<String, String>) -> Result<(), String> {
+    fn scan_external(
+        &mut self,
+        source: &str,
+        path: &Path,
+        full: bool,
+        projects: &mut HashMap<String, String>,
+    ) -> Result<(), String> {
         let cursor = format!("external:{source}");
         let revision = external::revision(source, path)?;
-        let previous: Option<String> = self.db.query_row("SELECT value FROM usage_meta WHERE key=?1", [&cursor], |row| row.get(0))
-            .optional().map_err(|e| e.to_string())?;
-        if !full && previous.as_deref() == Some(&revision) { return Ok(()); }
+        let previous: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM usage_meta WHERE key=?1",
+                [&cursor],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if !full && previous.as_deref() == Some(&revision) {
+            return Ok(());
+        }
         let batches = external::read(source, path)?;
         let tx = self.db.transaction().map_err(|e| e.to_string())?;
         for batch in batches {
-            let role = if batch.parent.is_empty() { "main" } else { "agent" };
+            let role = if batch.parent.is_empty() {
+                "main"
+            } else {
+                "agent"
+            };
             let parent = (!batch.parent.is_empty()).then(|| format!("{source}:{}", batch.parent));
             let thread = format!("{source}:{}", batch.id);
-            tx.execute("DELETE FROM usage_records WHERE source=?1 AND thread_id=?2", params![source, thread]).map_err(|e| e.to_string())?;
-            tx.execute("INSERT OR REPLACE INTO usage_threads VALUES(?1,?2,?3,?4,NULLIF(?5,''))",
-                params![source, thread, parent, role, batch.title]).map_err(|e| e.to_string())?;
-            for record in batch.records { save_record(&tx, source, record, projects)?; }
+            tx.execute(
+                "DELETE FROM usage_records WHERE source=?1 AND thread_id=?2",
+                params![source, thread],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT OR REPLACE INTO usage_threads VALUES(?1,?2,?3,?4,NULLIF(?5,''))",
+                params![source, thread, parent, role, batch.title],
+            )
+            .map_err(|e| e.to_string())?;
+            for record in batch.records {
+                save_record(&tx, source, record, projects)?;
+            }
         }
-        tx.execute("INSERT OR REPLACE INTO usage_meta VALUES(?1,?2)", params![cursor, revision]).map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT OR REPLACE INTO usage_meta VALUES(?1,?2)",
+            params![cursor, revision],
+        )
+        .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
 
@@ -443,7 +483,9 @@ impl Store {
         let mut migrated_client = None;
         if cursor.codex_surface.is_none() && !cursor.thread.is_empty() {
             let mut first = String::new();
-            BufReader::new(&mut file).read_line(&mut first).map_err(|e| e.to_string())?;
+            BufReader::new(&mut file)
+                .read_line(&mut first)
+                .map_err(|e| e.to_string())?;
             if let Ok(event) = serde_json::from_str::<serde_json::Value>(&first) {
                 let surface = crate::codex::CodexSurface::from_metadata(&event["payload"]);
                 cursor.codex_surface = Some(surface);
@@ -455,8 +497,11 @@ impl Store {
         let mut reader = BufReader::new(file);
         let tx = self.db.transaction().map_err(|e| e.to_string())?;
         if let Some(client) = migrated_client {
-            tx.execute("UPDATE usage_records SET client=?1 WHERE source=?2 AND thread_id=?3", params![client, source, cursor.thread])
-                .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE usage_records SET client=?1 WHERE source=?2 AND thread_id=?3",
+                params![client, source, cursor.thread],
+            )
+            .map_err(|e| e.to_string())?;
         }
         if full {
             tx.execute(
@@ -730,11 +775,16 @@ impl Store {
             .db
             .query_row(
                 "SELECT value FROM usage_quota_snapshots WHERE source=?1 ORDER BY at DESC LIMIT 1",
-                [if matches!(f.client.as_deref(), None | Some("codex" | "codex-cli" | "codex-app")) {
-                    Some(&f.source)
-                } else {
-                    None
-                }],
+                [
+                    if matches!(
+                        f.client.as_deref(),
+                        None | Some("codex" | "codex-cli" | "codex-app")
+                    ) {
+                        Some(&f.source)
+                    } else {
+                        None
+                    },
+                ],
                 |r| r.get::<_, String>(0),
             )
             .optional()

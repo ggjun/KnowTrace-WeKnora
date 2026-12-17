@@ -742,8 +742,6 @@ fn parse_document_text(raw: &str) -> Result<Document, String> {
     Err("Markdown 元数据缺少结束分隔线".into())
 }
 
-
-
 fn markdown_files(directory: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
     for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;

@@ -363,18 +363,32 @@ fn submission_receipts_follow_last_call_and_code_mode_output() {
         completed("three", "2026-11-21T03:03:00Z"),
     ]);
     let batch = read_rollout(&path, &RolloutCursor::default(), ENABLED).unwrap();
-    assert_eq!(batch.turns.iter().map(|turn| turn.submission_receipt.as_deref()).collect::<Vec<_>>(), vec![Some("last"), Some(""), Some("direct-receipt")]);
+    assert_eq!(
+        batch
+            .turns
+            .iter()
+            .map(|turn| turn.submission_receipt.as_deref())
+            .collect::<Vec<_>>(),
+        vec![Some("last"), Some(""), Some("direct-receipt")]
+    );
 }
 
 #[test]
 fn aborted_turn_returns_claim_receipt_without_archiving() {
-    let directory = fixture(); let path = directory.path().join("claim-aborted.jsonl");
-    append(&path, &[
-        meta("claim-session", "user"), started("turn"), message("user", None, "整理主题"),
-        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"claim","input":"await tools.mcp__knowtrace__claim_memory_task({})"}}),
-        json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"claim","output":[{"type":"input_text","text":"{\"claimReceipt\":\"CLAIM-test\"}"}]}}),
-        json!({"timestamp":"2026-11-21T03:01:00Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn"}}),
-    ]);
+    let directory = fixture();
+    let path = directory.path().join("claim-aborted.jsonl");
+    append(
+        &path,
+        &[
+            meta("claim-session", "user"),
+            started("turn"),
+            message("user", None, "整理主题"),
+            json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"claim","input":"await tools.mcp__knowtrace__claim_memory_task({})"}}),
+            json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"claim","output":[{"type":"input_text","text":"{\"claimReceipt\":\"CLAIM-test\"}"}]}}),
+            json!({"timestamp":"2026-11-21T03:01:00Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn"}}),
+        ],
+    );
     let batch = read_rollout(&path, &RolloutCursor::default(), ENABLED).unwrap();
-    assert!(batch.turns.is_empty()); assert_eq!(batch.ended_claims, vec!["CLAIM-test"]);
+    assert!(batch.turns.is_empty());
+    assert_eq!(batch.ended_claims, vec!["CLAIM-test"]);
 }

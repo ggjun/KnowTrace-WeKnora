@@ -188,7 +188,7 @@ const visitedPublish = ref(false);
 const weknoraReady = ref(false);
 const modelReady = computed(() => Boolean(appSettings.value?.chat?.baseUrl && appSettings.value.chat.model));
 
-// 复用工作台的未保存内容保护，切换顶部页面时保留对话勾选和当前资料。
+// 复用工作台的未保存内容保护，切换顶部页面时保留会话勾选和当前知识。
 function openPublishTab(tab: PublishTab) {
   navigate(() => {
     visitedPublish.value = true;
@@ -1188,6 +1188,7 @@ onBeforeUnmount(() => {
       @settings="tab => showSettingsSection('settings', tab)" />
     <WeKnoraPublish v-if="visitedPublish" v-show="view === 'publish'" ref="publishing"
       v-model:tab="publishTab" :active="view === 'publish'" :model-ready="modelReady"
+      :model-name="appSettings?.chat.model ?? ''"
       @settings="tab => showSettingsSection('settings', tab)" />
   <div v-show="view !== 'publish'" class="app-shell" :class="{ 'sidebar-collapsed': !sidebarExpanded }">
     <Transition name="scrim">

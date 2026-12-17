@@ -1,3 +1,4 @@
+use super::recycle_bin::RecycledItem;
 use super::{Document, Draft, Session};
 use crate::storage::write_atomic;
 use chrono::Utc;
@@ -34,6 +35,17 @@ pub(crate) struct Batch {
     sessions: Vec<Session>,
     pub(super) items: Vec<Item>,
     pub(super) error: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub(super) recycled: Vec<RecycledItem>,
+}
+
+// 磁盘文件同时保存现用资料和原稿，使一次替换只需原子写入一个文件。
+#[derive(Serialize)]
+struct StoredBatch<'a> {
+    #[serde(flatten)]
+    batch: &'a Batch,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    recycled: &'a Vec<RecycledItem>,
 }
 
 #[derive(Serialize)]
@@ -63,28 +75,33 @@ impl Batch {
             sessions,
             items: Vec::new(),
             error: None,
+            recycled: Vec::new(),
         }
     }
 
     /// 限定为程序生成的批次标识，文件始终保存在应用数据目录。
     pub(super) fn path(root: &Path, id: &str) -> Result<PathBuf, String> {
-        let uuid = Uuid::parse_str(id).map_err(|_| "处理记录编号无效")?;
+        let uuid = Uuid::parse_str(id).map_err(|_| "转换记录编号无效")?;
         Ok(root.join(DIRECTORY).join(format!("{uuid}.json")))
     }
 
     pub(super) fn load(root: &Path, id: &str) -> Result<Self, String> {
         let path = Self::path(root, id)?;
-        let bytes = fs::read(path).map_err(|error| format!("无法读取处理记录：{error}"))?;
+        let bytes = fs::read(path).map_err(|error| format!("无法读取转换记录：{error}"))?;
         let batch: Self =
-            serde_json::from_slice(&bytes).map_err(|_| format!("处理记录 {id} 格式错误"))?;
+            serde_json::from_slice(&bytes).map_err(|_| format!("转换记录 {id} 格式错误"))?;
         if batch.id != id {
-            return Err("处理记录编号与文件不一致".into());
+            return Err("转换记录编号与文件不一致".into());
         }
         Ok(batch)
     }
 
     pub(super) fn save(&self, root: &Path) -> Result<(), String> {
-        let content = serde_json::to_vec(self).map_err(|_| "生成处理记录失败")?;
+        let content = serde_json::to_vec(&StoredBatch {
+            batch: self,
+            recycled: &self.recycled,
+        })
+        .map_err(|_| "生成转换记录失败")?;
         write_atomic(&Self::path(root, &self.id)?, &content)
     }
 
@@ -93,14 +110,14 @@ impl Batch {
         let item = self
             .items
             .get_mut(index)
-            .ok_or("资料不存在，请重新打开处理记录")?;
+            .ok_or("知识不存在，请重新打开转换记录")?;
         if item
             .upload
             .as_ref()
             .and_then(|upload| upload.document.as_ref())
             .is_some()
         {
-            return Err("资料已有接收回执，请在 WeKnora 管理已推送版本".into());
+            return Err("知识已有接收回执，请在 WeKnora 管理已推送版本".into());
         }
         Ok(item)
     }
@@ -124,13 +141,13 @@ impl Batch {
     }
 }
 
-pub(super) fn list(root: &Path) -> Result<Vec<BatchSummary>, String> {
+pub(super) fn batch_ids(root: &Path) -> Result<Vec<String>, String> {
     let entries = match fs::read_dir(root.join(DIRECTORY)) {
         Ok(files) => files,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(format!("无法打开处理记录目录：{error}")),
+        Err(error) => return Err(format!("无法打开转换记录目录：{error}")),
     };
-    let mut history = Vec::new();
+    let mut ids = Vec::new();
     for result in entries {
         let path = result.map_err(|error| error.to_string())?.path();
         if path.extension().is_some_and(|ext| ext == "json") {
@@ -140,15 +157,24 @@ pub(super) fn list(root: &Path) -> Result<Vec<BatchSummary>, String> {
             if Uuid::parse_str(id).is_err() {
                 continue;
             }
-            match Batch::load(root, id) {
-                Ok(batch) => history.push(batch.summary()),
-                Err(error) => {
-                    let mut broken = Batch::new(Vec::new()).summary();
-                    broken.id = id.into();
-                    broken.created_at.clear();
-                    broken.error = Some(error);
-                    history.push(broken);
-                }
+            ids.push(id.to_owned());
+        }
+    }
+    Ok(ids)
+}
+
+pub(super) fn list(root: &Path) -> Result<Vec<BatchSummary>, String> {
+    let mut history = Vec::new();
+    for id in batch_ids(root)? {
+        match Batch::load(root, &id) {
+            Ok(batch) if batch.items.is_empty() && batch.error.is_none() => {}
+            Ok(batch) => history.push(batch.summary()),
+            Err(error) => {
+                let mut broken = Batch::new(Vec::new()).summary();
+                broken.id = id;
+                broken.created_at.clear();
+                broken.error = Some(error);
+                history.push(broken);
             }
         }
     }

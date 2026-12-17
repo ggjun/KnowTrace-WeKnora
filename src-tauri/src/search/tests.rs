@@ -512,6 +512,7 @@ async fn edit_during_remote_query_is_rechecked_before_results_are_returned() {
         base_url: format!("http://{address}/v1"),
         model: "test-model".into(),
         api_key: String::new(),
+        reasoning_effort: Default::default(),
     };
     let mut vault = Vault::open(root.path()).unwrap();
     let mut pipeline = Pipeline::open(root.path()).unwrap();

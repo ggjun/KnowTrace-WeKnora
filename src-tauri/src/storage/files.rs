@@ -509,7 +509,6 @@ impl Vault {
         }
         link
     }
-
 }
 
 fn index_manifest(db: &Connection, id: &str, payload: &str) -> rusqlite::Result<()> {

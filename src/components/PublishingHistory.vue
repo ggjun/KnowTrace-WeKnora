@@ -30,20 +30,20 @@ const filtered = computed(() => {
 <template>
   <section class="wk-panel history">
     <header>
-      <h2>整理批次 <span>{{ filtered.length }}</span></h2>
-      <select v-model="status" aria-label="筛选处理状态"><option v-for="state in states" :key="state">{{ state }}</option></select>
-      <label><Search :size="16" /><input v-model="query" type="search" placeholder="搜索资料、项目或知识库" aria-label="搜索处理记录"></label>
+      <h2>转换批次 <span>{{ filtered.length }}</span></h2>
+      <select v-model="status" aria-label="筛选转换记录状态"><option v-for="state in states" :key="state">{{ state }}</option></select>
+      <label><Search :size="16" /><input v-model="query" type="search" placeholder="搜索知识、项目或知识库" aria-label="搜索转换记录"></label>
     </header>
     <div v-if="!filtered.length" class="wk-empty">
       <Files :size="36" />
-      <h2>{{ busy ? '正在读取处理记录…' : records.length ? '没有符合条件的记录' : '还没有处理记录' }}</h2>
-      <button v-if="!records.length && !busy" class="wk-button primary" @click="$emit('select')">去选择对话</button>
+      <h2>{{ busy ? '正在读取转换记录…' : records.length ? '没有符合条件的记录' : '还没有转换记录' }}</h2>
+      <button v-if="!records.length && !busy" class="wk-button primary" @click="$emit('select')">选择会话</button>
     </div>
     <div v-else class="records">
       <article v-for="record in filtered" :key="record.id">
         <div class="date">
           <strong>{{ record.createdAt ? new Date(record.createdAt).toLocaleString('zh-CN', { hour12: false }) : '记录异常' }}</strong>
-          <button v-if="record.sessions.length" @click="$emit('inspect', record.sessions)">来源对话 {{ record.sessions.length }} 条</button>
+          <button v-if="record.sessions.length" @click="$emit('inspect', record.sessions)">来源会话 {{ record.sessions.length }} 条</button>
         </div>
         <div class="items">
           <p v-if="record.error" class="problem">{{ record.error }}</p>
@@ -58,7 +58,7 @@ const filtered = computed(() => {
         </div>
         <div class="operations">
         <button class="wk-button" :disabled="busy || !record.sessions.length" @click="$emit('open', record.id)">
-          {{ record.error ? '重新选择' : '查看资料' }}<ArrowRight :size="14" />
+          {{ record.error ? '重新选择' : '查看知识' }}<ArrowRight :size="14" />
         </button>
         <template v-if="record.error && !record.items.length && record.createdAt">
           <template v-if="confirming === record.id">

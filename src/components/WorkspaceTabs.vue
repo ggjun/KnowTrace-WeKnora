@@ -2,15 +2,11 @@
 import { ref } from 'vue';
 import { ArrowUpRight, Settings2, X } from 'lucide-vue-next';
 import brandMark from '../../src-tauri/icons/128x128.png';
-import { openKnowledgeBase, type PublishTab } from '../weknora';
+import { openKnowledgeBase, publishTabLabels, type PublishTab } from '../weknora';
 
 defineProps<{ active: PublishTab | 'home'; modelReady: boolean; weknoraReady: boolean }>();
 defineEmits<{ home: []; publish: [tab: PublishTab]; settings: [tab: 'models' | 'weknora'] }>();
-const tabs = [
-  { key: 'select', label: '选择对话' },
-  { key: 'preview', label: '生成与预览' },
-  { key: 'history', label: '处理记录' },
-] as const;
+const tabs = ['select', 'preview', 'history'] as const satisfies readonly PublishTab[];
 const error = ref('');
 
 async function openLibrary() {
@@ -28,9 +24,9 @@ async function openLibrary() {
     <div class="product"><img :src="brandMark" alt="" width="29" height="29"><strong>知迹</strong><span>KnowTrace</span></div>
     <nav aria-label="主导航">
       <button :aria-current="active === 'home' ? 'page' : undefined" @click="$emit('home')">主页</button>
-      <button v-for="tab in tabs" :key="tab.key" :aria-current="active === tab.key ? 'page' : undefined"
-        @click="$emit('publish', tab.key)">{{ tab.label }}</button>
-      <button title="在浏览器打开本机 WeKnora" @click="openLibrary">知识库<ArrowUpRight :size="14" /></button>
+      <button v-for="tab in tabs" :key="tab" :aria-current="active === tab ? 'page' : undefined"
+        @click="$emit('publish', tab)">{{ publishTabLabels[tab] }}</button>
+      <button title="在浏览器打开本机 WeKnora" @click="openLibrary">WeKnora知识库<ArrowUpRight :size="14" /></button>
     </nav>
     <div class="connections">
       <button :class="{ ready: modelReady }" @click="$emit('settings', 'models')">模型 · {{ modelReady ? '已配置' : '待配置' }}</button>

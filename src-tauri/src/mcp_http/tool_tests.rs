@@ -156,19 +156,29 @@ async fn http_search_defaults_to_current_repository_five_summaries_and_reads_on_
                 base_url: base_url.clone(),
                 model: "unused-chat".into(),
                 api_key: None,
+                reasoning_effort: crate::config::ReasoningEffort::Auto,
             },
             embedding: ServiceInput {
                 provider: None,
                 base_url: base_url.clone(),
                 model: "embedding-fixture".into(),
                 api_key: None,
+                reasoning_effort: crate::config::ReasoningEffort::Auto,
             },
             codex_directory: root.path().join("codex").display().to_string(),
             harness_directory: root.path().join("harness").display().to_string(),
-            chat_backend: "api".into(), codex_cli_path: String::new(), codex_cli_model: String::new(), minimax_cli: Default::default(), gemini_cli: Default::default(), antigravity_cli: Default::default(), repository_mode: "git".into(), repository_roots: Vec::new(),
+            chat_backend: "api".into(),
+            codex_cli_path: String::new(),
+            codex_cli_model: String::new(),
+            minimax_cli: Default::default(),
+            gemini_cli: Default::default(),
+            antigravity_cli: Default::default(),
+            repository_mode: "git".into(),
+            repository_roots: Vec::new(),
             archive_sources: vec!["codex".into()],
             archive_enabled: false,
             run_in_background: false,
+            generation_timeout_seconds: 300,
         })
         .unwrap();
     let mut vault = Vault::open(&vault_root).unwrap();
@@ -221,9 +231,22 @@ async fn http_search_defaults_to_current_repository_five_summaries_and_reads_on_
         .collect::<Vec<_>>();
     assert_eq!(
         names,
-        vec!["submit_memory", "propose_topic", "claim_memory_task", "submit_memory_task", "search_memories", "list_memory_sections", "read_memory",
-            "list_project_tasks", "get_project_task", "create_project_task", "claim_project_task",
-            "update_task_stages", "take_over_task_stage", "report_stage_progress"]
+        vec![
+            "submit_memory",
+            "propose_topic",
+            "claim_memory_task",
+            "submit_memory_task",
+            "search_memories",
+            "list_memory_sections",
+            "read_memory",
+            "list_project_tasks",
+            "get_project_task",
+            "create_project_task",
+            "claim_project_task",
+            "update_task_stages",
+            "take_over_task_stage",
+            "report_stage_progress"
+        ]
     );
     let first = client
         .call("search_memories", json!({"query":"为什么改成轮询"}))
@@ -324,8 +347,21 @@ async fn http_handshake_returns_server_and_tool_metadata() {
     for tool in listed {
         let tool = serde_json::to_value(tool).unwrap();
         let name = tool["name"].as_str().unwrap();
-        assert_eq!(tool["annotations"]["readOnlyHint"], matches!(name, "search_memories" | "list_memory_sections" | "read_memory" | "list_project_tasks" | "get_project_task"));
-        assert_eq!(tool["annotations"]["destructiveHint"], matches!(name, "update_task_stages" | "take_over_task_stage"));
+        assert_eq!(
+            tool["annotations"]["readOnlyHint"],
+            matches!(
+                name,
+                "search_memories"
+                    | "list_memory_sections"
+                    | "read_memory"
+                    | "list_project_tasks"
+                    | "get_project_task"
+            )
+        );
+        assert_eq!(
+            tool["annotations"]["destructiveHint"],
+            matches!(name, "update_task_stages" | "take_over_task_stage")
+        );
         assert!(tool["description"].as_str().unwrap().len() > 0);
     }
 }
@@ -496,8 +532,14 @@ async fn http_offline_groups_manual_conclusions_and_paged_source_evidence_share_
         directory["structuredContent"]["sources"][0]["sourceId"],
         "source-2"
     );
-    assert_eq!(directory["structuredContent"]["sources"][0]["client"], "gemini");
-    assert_eq!(directory["structuredContent"]["sources"][0]["completedAt"], "2026-12-01T10:00:00Z");
+    assert_eq!(
+        directory["structuredContent"]["sources"][0]["client"],
+        "gemini"
+    );
+    assert_eq!(
+        directory["structuredContent"]["sources"][0]["completedAt"],
+        "2026-12-01T10:00:00Z"
+    );
     assert!(directory.to_string().find("离开页面").is_none());
     let quote = client
         .call(
@@ -590,19 +632,29 @@ async fn http_offline_groups_manual_conclusions_and_paged_source_evidence_share_
                 base_url: endpoint.clone(),
                 model: "unused".into(),
                 api_key: None,
+                reasoning_effort: crate::config::ReasoningEffort::Auto,
             },
             embedding: ServiceInput {
                 provider: None,
                 base_url: endpoint,
                 model: "stopped-service".into(),
                 api_key: None,
+                reasoning_effort: crate::config::ReasoningEffort::Auto,
             },
             codex_directory: root.path().join("codex").display().to_string(),
             harness_directory: root.path().join("harness").display().to_string(),
-            chat_backend: "api".into(), codex_cli_path: String::new(), codex_cli_model: String::new(), minimax_cli: Default::default(), gemini_cli: Default::default(), antigravity_cli: Default::default(), repository_mode: "git".into(), repository_roots: Vec::new(),
+            chat_backend: "api".into(),
+            codex_cli_path: String::new(),
+            codex_cli_model: String::new(),
+            minimax_cli: Default::default(),
+            gemini_cli: Default::default(),
+            antigravity_cli: Default::default(),
+            repository_mode: "git".into(),
+            repository_roots: Vec::new(),
             archive_sources: vec!["codex".into()],
             archive_enabled: false,
             run_in_background: false,
+            generation_timeout_seconds: 300,
         })
         .unwrap();
     pipeline
@@ -668,10 +720,37 @@ async fn submit_memory_receipt_survives_reopen_and_invalid_submission_queues_fal
     let client = Client::start(&data, &vault_path, &project).await;
     let submitted = client.call("submit_memory", json!({"cwd":project,"memories":[{"op":"create","title":"保存频率","kind":"决策","summary":"每两秒查询","details":"终态停止","evidence":"每两秒查询"}]})).await;
     assert_eq!(submitted["isError"], false);
-    let receipt = submitted["structuredContent"]["receipt"].as_str().unwrap().to_string();
-    let mut turn = CodexTurn { source_id:"codex:s:1".into(), session_id:"s".into(), turn_id:"1".into(), completed_at:"2026-11-21T03:00:01Z".into(), cwd:project.display().to_string(), repository_remote:Some("https://github.com/example/project".into()), repository_name:"project".into(), user_text:"每两秒查询".into(), assistant_text:"终态停止".into(), session_path:project.join("rollout.jsonl").display().to_string(), codex_surface: None, submission_receipt:Some(receipt), claim_receipts:Vec::new(), code_repositories:Vec::new(), produced_files:Default::default() };
+    let receipt = submitted["structuredContent"]["receipt"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut turn = CodexTurn {
+        source_id: "codex:s:1".into(),
+        session_id: "s".into(),
+        turn_id: "1".into(),
+        completed_at: "2026-11-21T03:00:01Z".into(),
+        cwd: project.display().to_string(),
+        repository_remote: Some("https://github.com/example/project".into()),
+        repository_name: "project".into(),
+        user_text: "每两秒查询".into(),
+        assistant_text: "终态停止".into(),
+        session_path: project.join("rollout.jsonl").display().to_string(),
+        codex_surface: None,
+        submission_receipt: Some(receipt),
+        claim_receipts: Vec::new(),
+        code_repositories: Vec::new(),
+        produced_files: Default::default(),
+    };
     let mut pipeline = Pipeline::open(&vault_path).unwrap();
-    let ingest = |pipeline: &mut Pipeline, turn: &CodexTurn| pipeline.ingest(Path::new(&turn.session_path), &RolloutCursor::default(), std::slice::from_ref(turn)).unwrap();
+    let ingest = |pipeline: &mut Pipeline, turn: &CodexTurn| {
+        pipeline
+            .ingest(
+                Path::new(&turn.session_path),
+                &RolloutCursor::default(),
+                std::slice::from_ref(turn),
+            )
+            .unwrap()
+    };
     ingest(&mut pipeline, &turn);
     assert!(pipeline.next_turn().unwrap().is_none());
     pipeline.materialize(&mut vault).unwrap();
@@ -680,27 +759,57 @@ async fn submit_memory_receipt_survives_reopen_and_invalid_submission_queues_fal
     let mut pipeline = Pipeline::open(&vault_path).unwrap();
     ingest(&mut pipeline, &turn);
     assert!(pipeline.next_turn().unwrap().is_none());
-    let empty = client.call("submit_memory", json!({"cwd":project,"memories":[]})).await;
-    turn.source_id = "harness:s:2".into(); turn.turn_id = "2".into();
-    turn.submission_receipt = Some(empty["structuredContent"]["receipt"].as_str().unwrap().into());
+    let empty = client
+        .call("submit_memory", json!({"cwd":project,"memories":[]}))
+        .await;
+    turn.source_id = "harness:s:2".into();
+    turn.turn_id = "2".into();
+    turn.submission_receipt = Some(
+        empty["structuredContent"]["receipt"]
+            .as_str()
+            .unwrap()
+            .into(),
+    );
     ingest(&mut pipeline, &turn);
     assert!(pipeline.next_turn().unwrap().is_none());
     pipeline.materialize(&mut vault).unwrap();
     assert_eq!(vault.search(None, "").unwrap().len(), 1);
     let invalid = client.call("submit_memory", json!({"cwd":project,"memories":[{"op":"create","title":"错误依据","kind":"记录","summary":"错误","details":"错误","evidence":"并未发生"}]})).await;
-    turn.source_id = "harness:s:3".into(); turn.turn_id = "3".into();
-    turn.submission_receipt = Some(invalid["structuredContent"]["receipt"].as_str().unwrap().into());
+    turn.source_id = "harness:s:3".into();
+    turn.turn_id = "3".into();
+    turn.submission_receipt = Some(
+        invalid["structuredContent"]["receipt"]
+            .as_str()
+            .unwrap()
+            .into(),
+    );
     ingest(&mut pipeline, &turn);
-    assert_eq!(pipeline.next_turn().unwrap().unwrap().source_id, turn.source_id);
-    assert_eq!(pipeline.status(true, None, false, None).unwrap().assistant_turns, 2);
+    assert_eq!(
+        pipeline.next_turn().unwrap().unwrap().source_id,
+        turn.source_id
+    );
+    assert_eq!(
+        pipeline
+            .status(true, None, false, None)
+            .unwrap()
+            .assistant_turns,
+        2
+    );
     let response = json!({"memories":[{"op":"create","title":"状态记录","kind":"记录","summary":"每两秒查询","details":"终态停止","evidence":"每两秒查询"}]});
-    let api = crate::integration_tests::CountedApi::start(vec![(200, json!({"choices":[{"finish_reason":"stop","message":{"content":response.to_string()}}],"usage":{"prompt_tokens":42,"completion_tokens":12}}))]);
+    let api = crate::integration_tests::CountedApi::start(vec![(
+        200,
+        json!({"choices":[{"finish_reason":"stop","message":{"content":response.to_string()}}],"usage":{"prompt_tokens":42,"completion_tokens":12}}),
+    )]);
     assert!(api.requests().is_empty());
     let next = pipeline.next_turn().unwrap().unwrap();
     pipeline.mark_extracting(&next.source_id).unwrap();
     let topics = pipeline.archive_topics(&next).unwrap();
-    let result = crate::model_api::chat_extract(&api.service, &next, &topics).await.unwrap();
-    pipeline.extraction_complete(&next.source_id, &result).unwrap();
+    let result = crate::model_api::chat_extract(&api.service, &next, &topics)
+        .await
+        .unwrap();
+    pipeline
+        .extraction_complete(&next.source_id, &result)
+        .unwrap();
     pipeline.materialize(&mut vault).unwrap();
     assert_eq!(api.requests(), vec!["/v1/chat/completions"]);
     assert_eq!(vault.search(None, "").unwrap().len(), 2);
@@ -723,33 +832,98 @@ async fn live_harness_submit_receipt() {
     let dsh_home = root.path().join("dsh-home");
     fs::create_dir_all(&project).unwrap();
     fs::create_dir_all(&data).unwrap();
-    fs::write(data.join("workspace.json"), json!({"root":vault_path}).to_string()).unwrap();
-    assert!(crate::git::command().args(["init", "--quiet"]).arg(&project).status().unwrap().success());
-    assert!(crate::git::command().arg("-C").arg(&project).args(["remote","add","origin","https://github.com/knowtrace-test/live-harness"]).status().unwrap().success());
+    fs::write(
+        data.join("workspace.json"),
+        json!({"root":vault_path}).to_string(),
+    )
+    .unwrap();
+    assert!(crate::git::command()
+        .args(["init", "--quiet"])
+        .arg(&project)
+        .status()
+        .unwrap()
+        .success());
+    assert!(crate::git::command()
+        .arg("-C")
+        .arg(&project)
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/knowtrace-test/live-harness"
+        ])
+        .status()
+        .unwrap()
+        .success());
     let _vault = Vault::open(&vault_path).unwrap();
     let mut server = super::LocalHttpServer::default();
-    let status = server.start_at("127.0.0.1:0", crate::mcp::Options { data_dir:data, cwd:project.clone() }).await.unwrap();
-    let settings = SettingsStore::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dev-data"), crate::codex::default_codex_directory()).unwrap();
+    let status = server
+        .start_at(
+            "127.0.0.1:0",
+            crate::mcp::Options {
+                data_dir: data,
+                cwd: project.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let settings = SettingsStore::load(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dev-data"),
+        crate::codex::default_codex_directory(),
+    )
+    .unwrap();
     let key = settings.credentials(ServiceKind::Chat).unwrap().api_key;
     let dsh = "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh";
-    let bootstrap = Command::new(dsh).env("DSH_HOME", &dsh_home).args(["headless","--help"]).output().unwrap();
+    let bootstrap = Command::new(dsh)
+        .env("DSH_HOME", &dsh_home)
+        .args(["headless", "--help"])
+        .output()
+        .unwrap();
     assert!(bootstrap.status.success());
     let patch = format!("- id: agent-default-model\n  config:\n    provider: openai\n    model: gpt-6.1-terra\n- id: llm-pi-ai\n  config:\n    providers:\n      openai:\n        apiKeyEnv: OPENAI_API_KEY\n        models:\n          - id: gpt-6.1-terra\n            contextWindow: 200000\n- insert:\n    - id: mcp-knowtrace\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: knowtrace\n        transport: streamable-http\n        url: {}\n        failOnStartupError: true\n", status.url);
     fs::write(dsh_home.join("profiles/headless/cordis.patch.yml"), patch).unwrap();
     let task = format!("本轮技术决定：导出状态每两秒查询一次。请调用 mcp__knowtrace__submit_memory，cwd 填 {}，memories 提交一条 create 记录：title 为导出状态查询，kind 为技术决策，summary 和 details 为每两秒查询一次，evidence 必须逐字填写‘导出状态每两秒查询一次’。调用成功后最终只回复：验证完成。", project.display());
     let home = dsh_home.clone();
     let work = project.clone();
-    let output = tokio::task::spawn_blocking(move || Command::new(dsh).env("DSH_HOME", home).env("OPENAI_API_KEY", key).current_dir(work).args(["headless","--approval-policy","never",&task]).output()).await.unwrap().unwrap();
-    assert!(output.status.success(), "Harness exited unsuccessfully: {}", String::from_utf8_lossy(&output.stderr));
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(dsh)
+            .env("DSH_HOME", home)
+            .env("OPENAI_API_KEY", key)
+            .current_dir(work)
+            .args(["headless", "--approval-policy", "never", &task])
+            .output()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "Harness exited unsuccessfully: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let paths = harness::list_sessions(&dsh_home).unwrap();
     let mut found = None;
     for path in paths {
-        let batch = harness::read_turns(&path, &harness::Cursor::default(), "2000-01-01T00:00:00Z").unwrap();
-        if let Some(turn) = batch.turns.into_iter().find(|turn| turn.submission_receipt.as_deref().is_some_and(|receipt| !receipt.is_empty())) { found = Some((path, turn)); break; }
+        let batch = harness::read_turns(&path, &harness::Cursor::default(), "2000-01-01T00:00:00Z")
+            .unwrap();
+        if let Some(turn) = batch.turns.into_iter().find(|turn| {
+            turn.submission_receipt
+                .as_deref()
+                .is_some_and(|receipt| !receipt.is_empty())
+        }) {
+            found = Some((path, turn));
+            break;
+        }
     }
     let (path, turn) = found.expect("真实 Harness 日志未找到提交回执");
     let mut pipeline = Pipeline::open(&vault_path).unwrap();
-    pipeline.ingest_harness(&path, &harness::Cursor::default(), std::slice::from_ref(&turn)).unwrap();
+    pipeline
+        .ingest_harness(
+            &path,
+            &harness::Cursor::default(),
+            std::slice::from_ref(&turn),
+        )
+        .unwrap();
     assert!(pipeline.next_turn().unwrap().is_none());
     let mut vault = Vault::open(&vault_path).unwrap();
     pipeline.materialize(&mut vault).unwrap();
@@ -758,24 +932,54 @@ async fn live_harness_submit_receipt() {
     let markdown = fs::read_to_string(&memories[0].path).unwrap();
     assert!(markdown.contains("导出状态每两秒查询一次"));
     let status = pipeline.status(true, None, false, None).unwrap();
-    assert_eq!(status.assistant_turns, 1); assert_eq!(status.api_requests, 0);
-    drop(pipeline); drop(vault);
+    assert_eq!(status.assistant_turns, 1);
+    assert_eq!(status.api_requests, 0);
+    drop(pipeline);
+    drop(vault);
     let mut pipeline = Pipeline::open(&vault_path).unwrap();
     let mut vault = Vault::open(&vault_path).unwrap();
-    pipeline.ingest_harness(&path, &harness::Cursor::default(), std::slice::from_ref(&turn)).unwrap();
+    pipeline
+        .ingest_harness(
+            &path,
+            &harness::Cursor::default(),
+            std::slice::from_ref(&turn),
+        )
+        .unwrap();
     pipeline.materialize(&mut vault).unwrap();
     assert!(pipeline.next_turn().unwrap().is_none());
     assert_eq!(vault.search(None, "").unwrap().len(), 1);
-    assert_eq!(pipeline.status(true, None, false, None).unwrap().api_requests, 0);
+    assert_eq!(
+        pipeline
+            .status(true, None, false, None)
+            .unwrap()
+            .api_requests,
+        0
+    );
     let log = harness::read_session(&path).unwrap();
-    let usage = log.events.iter().filter_map(|event| {
-        let data = &event.value["data"];
-        (event.value["type"] == "assistant/message").then(|| data.get("usage")).flatten().cloned()
-    }).collect::<Vec<_>>();
-    let types = log.events.iter().map(|event| event.value["type"].as_str().unwrap_or_default()).collect::<Vec<_>>();
-    assert!(types.contains(&"tool/call") && types.contains(&"tool/result") && types.contains(&"turn/end"));
+    let usage = log
+        .events
+        .iter()
+        .filter_map(|event| {
+            let data = &event.value["data"];
+            (event.value["type"] == "assistant/message")
+                .then(|| data.get("usage"))
+                .flatten()
+                .cloned()
+        })
+        .collect::<Vec<_>>();
+    let types = log
+        .events
+        .iter()
+        .map(|event| event.value["type"].as_str().unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert!(
+        types.contains(&"tool/call")
+            && types.contains(&"tool/result")
+            && types.contains(&"turn/end")
+    );
     let report = json!({"client":"DeepSeek Harness headless", "model":"gpt-6.1-terra", "submission":"create", "receiptAssociated":true, "completedTurn":true, "markdownSaved":true, "verbatimEvidence":"导出状态每两秒查询一次", "memoryCountAfterReplay":1, "archiveChatRequests":0, "assistantUsageEvents":usage, "scope":"temporary project, vault and DSH_HOME", "sessionLog":"real client; raw session not retained"});
-    let report_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dev-data/0.3.0-acceptance/harness-real-usage.json");
+    let report_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../dev-data/0.3.0-acceptance/harness-real-usage.json");
     fs::create_dir_all(report_path.parent().unwrap()).unwrap();
     fs::write(report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     println!("Harness real create: receipt associated, Markdown saved, replay count=1, archive chat requests=0; usage records={}", report["assistantUsageEvents"].as_array().unwrap().len());
@@ -791,65 +995,195 @@ async fn live_codex_submit_receipt() {
     let vault_path = root.path().join("vault");
     let project = root.path().join("project");
     let codex_home = root.path().join("codex-home");
-    fs::create_dir_all(&project).unwrap(); fs::create_dir_all(&data).unwrap(); fs::create_dir_all(&codex_home).unwrap();
-    fs::copy(crate::codex::default_codex_directory().join("auth.json"), codex_home.join("auth.json")).unwrap();
-    fs::write(data.join("workspace.json"), json!({"root":vault_path}).to_string()).unwrap();
-    assert!(crate::git::command().args(["init", "--quiet"]).arg(&project).status().unwrap().success());
-    assert!(crate::git::command().arg("-C").arg(&project).args(["remote","add","origin","https://github.com/knowtrace-test/live-codex"]).status().unwrap().success());
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    fs::create_dir_all(&codex_home).unwrap();
+    fs::copy(
+        crate::codex::default_codex_directory().join("auth.json"),
+        codex_home.join("auth.json"),
+    )
+    .unwrap();
+    fs::write(
+        data.join("workspace.json"),
+        json!({"root":vault_path}).to_string(),
+    )
+    .unwrap();
+    assert!(crate::git::command()
+        .args(["init", "--quiet"])
+        .arg(&project)
+        .status()
+        .unwrap()
+        .success());
+    assert!(crate::git::command()
+        .arg("-C")
+        .arg(&project)
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/knowtrace-test/live-codex"
+        ])
+        .status()
+        .unwrap()
+        .success());
     let _vault = Vault::open(&vault_path).unwrap();
     let mut server = super::LocalHttpServer::default();
-    let status = server.start_at("127.0.0.1:0", crate::mcp::Options { data_dir:data, cwd:project.clone() }).await.unwrap();
-    fs::write(codex_home.join("config.toml"), format!("[mcp_servers.knowtrace]\nurl = {:?}\n", status.url)).unwrap();
+    let status = server
+        .start_at(
+            "127.0.0.1:0",
+            crate::mcp::Options {
+                data_dir: data,
+                cwd: project.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    fs::write(
+        codex_home.join("config.toml"),
+        format!("[mcp_servers.knowtrace]\nurl = {:?}\n", status.url),
+    )
+    .unwrap();
     let prompt = format!("本轮技术决定：导出状态每两秒查询一次。请调用 knowtrace 的 submit_memory 工具，cwd 是 {}，memories 提交一条 create 记录，title 为导出状态查询，kind 为技术决策，summary 和 details 为每两秒查询一次，evidence 必须逐字填写‘导出状态每两秒查询一次’。成功后最终仅回复验证完成。", project.display());
     let executable = std::env::var("KNOWTRACE_TEST_CODEX").unwrap();
-    let home = codex_home.clone(); let work = project.clone();
-    let output = tokio::task::spawn_blocking(move || Command::new(executable).env("CODEX_HOME", home).current_dir(work).args(["exec","--skip-git-repo-check","--sandbox","read-only","--model","gpt-6.1-terra",&prompt]).output()).await.unwrap().unwrap();
-    assert!(output.status.success(), "Codex exited unsuccessfully: {}", String::from_utf8_lossy(&output.stderr));
+    let home = codex_home.clone();
+    let work = project.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(executable)
+            .env("CODEX_HOME", home)
+            .current_dir(work)
+            .args([
+                "exec",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "read-only",
+                "--model",
+                "gpt-6.1-terra",
+                &prompt,
+            ])
+            .output()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "Codex exited unsuccessfully: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let paths = codex::list_rollouts(&codex_home).unwrap();
     let mut found = None;
     for path in paths {
-        let batch = codex::read_rollout(&path, &RolloutCursor::default(), "2000-01-01T00:00:00Z").unwrap();
-        if let Some(turn) = batch.turns.into_iter().find(|turn| turn.submission_receipt.as_deref().is_some_and(|receipt| !receipt.is_empty())) { found = Some((path, turn)); break; }
+        let batch =
+            codex::read_rollout(&path, &RolloutCursor::default(), "2000-01-01T00:00:00Z").unwrap();
+        if let Some(turn) = batch.turns.into_iter().find(|turn| {
+            turn.submission_receipt
+                .as_deref()
+                .is_some_and(|receipt| !receipt.is_empty())
+        }) {
+            found = Some((path, turn));
+            break;
+        }
     }
     let (path, turn) = found.expect("真实 Codex 日志未找到提交回执");
     let mut pipeline = Pipeline::open(&vault_path).unwrap();
-    pipeline.ingest(&path, &RolloutCursor::default(), std::slice::from_ref(&turn)).unwrap();
+    pipeline
+        .ingest(
+            &path,
+            &RolloutCursor::default(),
+            std::slice::from_ref(&turn),
+        )
+        .unwrap();
     assert!(pipeline.next_turn().unwrap().is_none());
     let mut vault = Vault::open(&vault_path).unwrap();
     pipeline.materialize(&mut vault).unwrap();
     assert_eq!(vault.search(None, "").unwrap().len(), 1);
-    let settings = SettingsStore::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dev-data"), codex::default_codex_directory()).unwrap();
-    let embedding = settings.credentials(crate::config::ServiceKind::Embedding).unwrap();
-    pipeline.sync_embeddings(&vault, "live-embedding", true).unwrap();
+    let settings = SettingsStore::load(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dev-data"),
+        codex::default_codex_directory(),
+    )
+    .unwrap();
+    let embedding = settings
+        .credentials(crate::config::ServiceKind::Embedding)
+        .unwrap();
+    pipeline
+        .sync_embeddings(&vault, "live-embedding", true)
+        .unwrap();
     let job = pipeline.next_embedding().unwrap().unwrap();
-    let result = crate::model_api::embed(&embedding, &job.content).await.unwrap();
+    let result = crate::model_api::embed(&embedding, &job.content)
+        .await
+        .unwrap();
     let tokens = result.usage.input_tokens;
     pipeline.embedding_complete(&job, Ok(result)).unwrap();
     let status = pipeline.status(true, None, false, None).unwrap();
     assert_eq!(status.assistant_turns, 1);
     assert_eq!(status.pending_embeddings, 0);
     assert_eq!(status.chat_input_tokens, 0);
-    let mut baseline_service = settings.credentials(crate::config::ServiceKind::Chat).unwrap();
+    let mut baseline_service = settings
+        .credentials(crate::config::ServiceKind::Chat)
+        .unwrap();
     baseline_service.model = "gpt-6.1-terra".into();
-    let baseline = crate::model_api::chat_extract(&baseline_service, &turn, &[]).await.unwrap();
-    assert!(baseline.memories.iter().any(|memory| memory.evidence.contains("导出状态每两秒查询一次")));
+    let baseline = crate::model_api::chat_extract(&baseline_service, &turn, &[])
+        .await
+        .unwrap();
+    assert!(baseline
+        .memories
+        .iter()
+        .any(|memory| memory.evidence.contains("导出状态每两秒查询一次")));
     println!("Codex real submit: receipt associated and adopted; archive chat 0; online embedding input tokens={tokens}; same-turn API-only baseline input={} output={} memories={}", baseline.usage.input_tokens, baseline.usage.output_tokens, baseline.memories.len());
     let memory_id = vault.search(None, "").unwrap()[0].id.clone();
     let followup = format!("继续同一个导出事项：达到终态后停止查询。请调用 knowtrace 的 submit_memory，cwd 为 {}，memories 包含一条 update，target_id 是 {}，title 为导出状态查询，kind 为技术决策，summary 为每两秒查询并在终态停止，details 为终态停止查询，evidence 必须逐字填写‘达到终态后停止查询’。完成后仅回复验证完成。", project.display(), memory_id);
     let executable = std::env::var("KNOWTRACE_TEST_CODEX").unwrap();
-    let home = codex_home.clone(); let work = project.clone(); let session = turn.session_id.clone();
-    let output = tokio::task::spawn_blocking(move || Command::new(executable).env("CODEX_HOME", home).current_dir(work).args(["exec","resume","--skip-git-repo-check","--model","gpt-6.1-terra",&session,&followup]).output()).await.unwrap().unwrap();
-    assert!(output.status.success(), "Codex follow-up failed: {}", String::from_utf8_lossy(&output.stderr));
-    let replay = codex::read_rollout(&path, &RolloutCursor::default(), "2000-01-01T00:00:00Z").unwrap();
-    let next = replay.turns.iter().find(|next| next.turn_id != turn.turn_id).expect("没有找到真实续写轮次");
-    assert!(next.submission_receipt.as_deref().is_some_and(|receipt| !receipt.is_empty()));
-    pipeline.ingest(&path, &replay.cursor, std::slice::from_ref(next)).unwrap();
-    assert!(pipeline.next_turn().unwrap().is_none(), "真实续写未被助手结果采用");
+    let home = codex_home.clone();
+    let work = project.clone();
+    let session = turn.session_id.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(executable)
+            .env("CODEX_HOME", home)
+            .current_dir(work)
+            .args([
+                "exec",
+                "resume",
+                "--skip-git-repo-check",
+                "--model",
+                "gpt-6.1-terra",
+                &session,
+                &followup,
+            ])
+            .output()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "Codex follow-up failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let replay =
+        codex::read_rollout(&path, &RolloutCursor::default(), "2000-01-01T00:00:00Z").unwrap();
+    let next = replay
+        .turns
+        .iter()
+        .find(|next| next.turn_id != turn.turn_id)
+        .expect("没有找到真实续写轮次");
+    assert!(next
+        .submission_receipt
+        .as_deref()
+        .is_some_and(|receipt| !receipt.is_empty()));
+    pipeline
+        .ingest(&path, &replay.cursor, std::slice::from_ref(next))
+        .unwrap();
+    assert!(
+        pipeline.next_turn().unwrap().is_none(),
+        "真实续写未被助手结果采用"
+    );
     pipeline.materialize(&mut vault).unwrap();
     let updated = vault.search(None, "").unwrap();
     assert_eq!(updated.len(), 1);
     assert_eq!(updated[0].id, memory_id);
-    assert!(fs::read_to_string(&updated[0].path).unwrap().contains("达到终态后停止查询"));
+    assert!(fs::read_to_string(&updated[0].path)
+        .unwrap()
+        .contains("达到终态后停止查询"));
     println!("Codex real follow-up: same memory updated with verbatim evidence; archive chat 0");
     let mut previous_id = next.turn_id.clone();
     for (label, instructions) in [
@@ -881,5 +1215,4 @@ async fn live_codex_submit_receipt() {
         assert!(pipeline.next_turn().unwrap().is_none());
         println!("Codex real {label}: API fallback once, input={input} output={output}; restart replay no requeue");
     }
-
 }

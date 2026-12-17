@@ -12,7 +12,6 @@ const limit = 20;
 const single = ref(false);
 const characters = computed(() => props.sessions.reduce((sum, s) =>
   sum + (selectedIds.value.has(s.id) ? s.charCount || 0 : 0), 0));
-const tooLong = computed(() => characters.value > 160000);
 const pageSize = 10;
 const start = ref('');
 const end = ref('');
@@ -95,16 +94,16 @@ watch(groups, items => {
 </script>
 
 <template>
-  <section class="picker" aria-label="选择对话">
-    <nav class="directory" aria-label="对话目录">
+  <section class="picker" aria-label="选择会话">
+    <nav class="directory" aria-label="会话目录">
       <h2>目录</h2>
       <button type="button" :aria-pressed="directory === 'all'" @click="directory = 'all'">
-        <MessagesSquare :size="16" />全部对话<span>{{ matches.length }}</span>
+        <MessagesSquare :size="16" />全部会话<span>{{ matches.length }}</span>
       </button>
       <button type="button" :aria-pressed="directory === 'selected'" :disabled="!selected.length" @click="resetFilters('selected')">
-        <CheckSquare :size="16" />已选对话<span>{{ selected.length }}</span>
+        <CheckSquare :size="16" />已选会话<span>{{ selected.length }}</span>
       </button>
-      <h2 v-if="groups.length">AI 对话工具</h2>
+      <h2 v-if="groups.length">会话来源</h2>
       <button v-for="group in groups" :key="group.name" type="button" :aria-pressed="directory === group.name"
         @click="directory = group.name">
         <img v-if="group.mark" :src="group.mark" width="16" height="16" alt="">
@@ -122,13 +121,13 @@ watch(groups, items => {
         </div>
         <label class="query">
           <Search :size="15" />
-          <input v-model="search" type="search" aria-label="搜索对话" placeholder="搜索会话标题或项目">
+          <input v-model="search" type="search" aria-label="搜索会话" placeholder="搜索会话标题或项目">
         </label>
         <button v-if="search || start || end" type="button" class="link" @click="resetFilters(directory)">重置</button>
       </div>
 
       <div ref="scroller" class="table-scroll">
-        <table aria-label="对话列表">
+        <table aria-label="会话列表">
           <thead>
             <tr>
               <th class="choose">
@@ -154,7 +153,7 @@ watch(groups, items => {
               </td>
               <td class="subject">
                 <button type="button" :title="session.title" :disabled="busy" @click="emit('inspect', session)">
-                  <strong>{{ session.title || '无标题对话' }}</strong>
+                  <strong>{{ session.title || '无标题会话' }}</strong>
                   <small v-if="session.project" :title="session.project">{{ session.project }}</small>
                 </button>
               </td>
@@ -170,8 +169,8 @@ watch(groups, items => {
         <div v-if="!filtered.length && !busy" class="empty" role="status">
           <SearchX :size="25" />
           <p v-if="invalidRange">开始日期应早于或等于结束日期。</p>
-          <p v-else>{{ sessions.length ? '没有符合筛选条件的对话' : '暂未读取到已完成的对话' }}</p>
-          <button v-if="sessions.length" type="button" class="link" @click="resetFilters()">查看全部对话</button>
+          <p v-else>{{ sessions.length ? '没有符合筛选条件的会话' : '暂未读取到已完成的会话' }}</p>
+          <button v-if="sessions.length" type="button" class="link" @click="resetFilters()">查看全部会话</button>
         </div>
       </div>
 
@@ -185,15 +184,15 @@ watch(groups, items => {
           </template>
         </div>
         <div class="selection">
-          <span aria-live="polite">已选 <b>{{ selected.length }}</b> / {{ limit }} 条 · <strong :class="{ excess: tooLong }">{{ characters.toLocaleString('zh-CN') }} 字符{{ tooLong ? '，请分批' : '' }}</strong></span>
+          <span aria-live="polite">已选 <b>{{ selected.length }}</b> / {{ limit }} 条 · <strong>{{ characters.toLocaleString('zh-CN') }} 字符</strong></span>
           <button type="button" class="link" :disabled="busy || !selected.length" @click="selected = []">清空</button>
         </div>
-        <select v-if="modelReady" v-model="single" aria-label="整理方式" :disabled="busy" :title="single ? '所有内容按章节汇成一份' : '相同目标合并，仅独立主题分开'">
+        <select v-if="modelReady" v-model="single" aria-label="整理方式" :disabled="busy" :title="single ? '将所选会话整理为一份知识' : '每个项目生成一份知识，按主题组织内容'">
           <option :value="false">按主题整理</option>
           <option :value="true">合为一份</option>
         </select>
-        <button v-if="modelReady" type="button" class="wk-button primary" :disabled="busy || !selected.length || tooLong || selected.length > limit"
-          @click="emit('generate', single)">生成资料</button>
+        <button v-if="modelReady" type="button" class="wk-button primary" :disabled="busy || !selected.length || selected.length > limit"
+          @click="emit('generate', single)">生成知识</button>
         <button v-else type="button" class="wk-button" :disabled="busy" @click="emit('models')">配置聊天模型</button>
       </footer>
     </div>
@@ -285,7 +284,6 @@ footer { border-top: 1px solid var(--wk-line); gap: 12px; }
 .selection { color: var(--wk-ink); font-size: 13px; gap: 4px; }
 footer select { height: 34px; border: 1px solid var(--wk-line); padding: 0 9px; border-radius: 7px; font-size: 13px; }
 .selection strong { font-weight: 500; }
-.excess { color: var(--danger); }
 @media (max-width: 1030px) {
   .picker { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 10px; }
   .directory { padding: 5px; display: flex; gap: 4px; }

@@ -1,25 +1,25 @@
+mod antigravity_cli;
+mod antigravity_sessions;
 mod archive;
 pub mod code_context;
 pub mod codex;
 mod codex_cli;
 pub mod config;
+mod external_sessions;
+mod gemini_cli;
 mod git;
 pub mod harness;
 #[cfg(test)]
 mod integration_tests;
 pub mod mcp;
 mod mcp_connection;
-mod minimax_cli;
-mod gemini_cli;
-mod antigravity_cli;
-mod antigravity_sessions;
-mod external_sessions;
 mod mcp_http;
 mod memory_markdown;
+mod minimax_cli;
 pub mod model_api;
 pub mod pipeline;
-pub mod search;
 mod rules;
+pub mod search;
 pub mod storage;
 pub mod theme;
 mod topics;
@@ -28,8 +28,8 @@ pub mod transfer;
 mod transfer_flow_tests;
 mod update;
 pub mod usage;
-mod workspace;
 mod weknora;
+mod workspace;
 
 use config::{ServiceInput, ServiceKind, SettingsStore, SettingsView, UpdateSettings};
 use pipeline::{ArchiveStatus, Pipeline};
@@ -95,90 +95,158 @@ impl AppState {
 }
 
 #[tauri::command]
-fn codex_cli_scan() -> Vec<codex_cli::CliInfo> { codex_cli::scan() }
-#[tauri::command]
-fn codex_cli_inspect(path: String) -> Result<codex_cli::CliInfo, String> { codex_cli::inspect(&path) }
-#[tauri::command]
-async fn codex_cli_models(path: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || codex_cli::models(&path)).await.map_err(|e| e.to_string())?
+fn codex_cli_scan() -> Vec<codex_cli::CliInfo> {
+    codex_cli::scan()
 }
 #[tauri::command]
-async fn codex_cli_test(path: String, model: String, state: State<'_, AppState>) -> Result<String, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || codex_cli::test(&path, &model)).await.map_err(|e| e.to_string())?;
+fn codex_cli_inspect(path: String) -> Result<codex_cli::CliInfo, String> {
+    codex_cli::inspect(&path)
+}
+#[tauri::command]
+async fn codex_cli_models(path: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || codex_cli::models(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn codex_cli_test(
+    path: String,
+    model: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || codex_cli::test(&path, &model))
+        .await
+        .map_err(|e| e.to_string())?;
     record_cli_test(result, &state)
 }
 
 #[tauri::command]
 async fn minimax_cli_scan() -> Result<Vec<codex_cli::CliInfo>, String> {
-    tauri::async_runtime::spawn_blocking(minimax_cli::scan).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(minimax_cli::scan)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn minimax_cli_inspect(path: String) -> Result<codex_cli::CliInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || minimax_cli::inspect(&path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || minimax_cli::inspect(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn minimax_cli_models(path: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || minimax_cli::models(&path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || minimax_cli::models(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn minimax_cli_test(path: String, model: String, state: State<'_, AppState>) -> Result<String, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || minimax_cli::test(&path, &model)).await.map_err(|e| e.to_string())?;
+async fn minimax_cli_test(
+    path: String,
+    model: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || minimax_cli::test(&path, &model))
+        .await
+        .map_err(|e| e.to_string())?;
     record_cli_test(result, &state)
 }
 
 #[tauri::command]
 async fn gemini_cli_scan() -> Result<Vec<codex_cli::CliInfo>, String> {
-    tauri::async_runtime::spawn_blocking(gemini_cli::scan).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(gemini_cli::scan)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn gemini_cli_inspect(path: String) -> Result<codex_cli::CliInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || gemini_cli::inspect(&path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || gemini_cli::inspect(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn gemini_cli_models(path: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || gemini_cli::models(&path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || gemini_cli::models(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn gemini_cli_test(path: String, model: String, state: State<'_, AppState>) -> Result<String, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || gemini_cli::test(&path, &model)).await.map_err(|e| e.to_string())?;
+async fn gemini_cli_test(
+    path: String,
+    model: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || gemini_cli::test(&path, &model))
+        .await
+        .map_err(|e| e.to_string())?;
     record_cli_test(result, &state)
 }
 
 #[tauri::command]
 async fn antigravity_cli_scan() -> Result<Vec<codex_cli::CliInfo>, String> {
-    tauri::async_runtime::spawn_blocking(antigravity_cli::scan).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(antigravity_cli::scan)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn antigravity_cli_inspect(path: String) -> Result<codex_cli::CliInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || antigravity_cli::inspect(&path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || antigravity_cli::inspect(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn antigravity_cli_models(path: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || antigravity_cli::models(&path)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || antigravity_cli::models(&path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn antigravity_cli_test(path: String, model: String, state: State<'_, AppState>) -> Result<String, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || antigravity_cli::test(&path, &model)).await.map_err(|e| e.to_string())?;
+async fn antigravity_cli_test(
+    path: String,
+    model: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || antigravity_cli::test(&path, &model))
+        .await
+        .map_err(|e| e.to_string())?;
     record_cli_test(result, &state)
 }
 
 fn record_cli_test(result: codex_cli::CliTestResult, state: &AppState) -> Result<String, String> {
-    if let Some(root) = state.workspace_root()? { state.with_workspace(&root, |_, pipeline| pipeline.record_test_usage("cli", result.usage.as_ref()))?; }
-    if result.success { Ok(result.message) } else { Err(result.message) }
+    if let Some(root) = state.workspace_root()? {
+        state.with_workspace(&root, |_, pipeline| {
+            pipeline.record_test_usage("cli", result.usage.as_ref())
+        })?;
+    }
+    if result.success {
+        Ok(result.message)
+    } else {
+        Err(result.message)
+    }
 }
 #[tauri::command]
-fn write_mcp_rules(client: String, scope: String, project_path: String) -> Result<rules::RuleResult, String> { rules::write(&client, &scope, &project_path) }
+fn write_mcp_rules(
+    client: String,
+    scope: String,
+    project_path: String,
+) -> Result<rules::RuleResult, String> {
+    rules::write(&client, &scope, &project_path)
+}
 #[tauri::command]
-fn check_mcp_rules(client: String, scope: String, project_path: String) -> Result<rules::RuleResult, String> { rules::check(&client, &scope, &project_path) }
+fn check_mcp_rules(
+    client: String,
+    scope: String,
+    project_path: String,
+) -> Result<rules::RuleResult, String> {
+    rules::check(&client, &scope, &project_path)
+}
 
 #[tauri::command]
 async fn workspace_open(
@@ -425,7 +493,10 @@ async fn gemini_desktop_mcp_command(
     #[cfg(target_os = "macos")]
     {
         let status = runtime.0.lock().await.status().await?;
-        let command = mcp_connection::gemini_stdio::launch_command(&std::env::current_exe().map_err(|e| e.to_string())?, &status.url)?;
+        let command = mcp_connection::gemini_stdio::launch_command(
+            &std::env::current_exe().map_err(|e| e.to_string())?,
+            &status.url,
+        )?;
         Ok(Some(command))
     }
     #[cfg(not(target_os = "macos"))]
@@ -686,6 +757,7 @@ fn apply_settings_change(state: &AppState, change: SettingsChange) -> Result<Set
                 next.chat.base_url = input.chat.base_url;
                 next.chat.model = input.chat.model;
                 next.chat.provider = input.chat.provider;
+                next.chat.reasoning_effort = input.chat.reasoning_effort;
                 next.embedding.base_url = input.embedding.base_url;
                 next.embedding.model = input.embedding.model;
                 next.embedding.provider = input.embedding.provider;
@@ -895,8 +967,16 @@ async fn api_test(
             .test_credentials(service, input)?
     };
     let result = model_api::test_connection(&credentials, service).await;
-    let usage = result.as_ref().ok().map(|result| model_api::ApiUsage { input_tokens: result.input_tokens, output_tokens: result.output_tokens, reported: result.usage_reported });
-    if let Some(root) = state.workspace_root()? { state.with_workspace(&root, |_, pipeline| pipeline.record_test_usage("api", usage.as_ref()))?; }
+    let usage = result.as_ref().ok().map(|result| model_api::ApiUsage {
+        input_tokens: result.input_tokens,
+        output_tokens: result.output_tokens,
+        reported: result.usage_reported,
+    });
+    if let Some(root) = state.workspace_root()? {
+        state.with_workspace(&root, |_, pipeline| {
+            pipeline.record_test_usage("api", usage.as_ref())
+        })?;
+    }
     result
 }
 
@@ -1070,15 +1150,45 @@ pub fn run() {
                 .build(app)?;
             archive::start(app.handle());
             usage::start(app.handle());
+            weknora::recycle_bin::start_cleanup(data_dir);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            codex_cli_scan, codex_cli_inspect, codex_cli_models, codex_cli_test, write_mcp_rules, check_mcp_rules,
-            minimax_cli_scan, minimax_cli_inspect, minimax_cli_models, minimax_cli_test,
-            gemini_cli_scan, gemini_cli_inspect, gemini_cli_models, gemini_cli_test,
-            antigravity_cli_scan, antigravity_cli_inspect, antigravity_cli_models, antigravity_cli_test,
-            mcp_config_preview, mcp_config_apply, gemini_desktop_mcp_command, gemini_desktop_export_launcher,
-            topics::topic_list, topics::topic_read, topics::topic_save, topics::topic_member_read, topics::topic_task_prepare, topics::topic_batch, topics::topic_task_list, topics::topic_task_claim, topics::topic_task_submit, topics::topic_task_apply, topics::topic_context, topics::topic_draft_list, topics::topic_draft_apply,
+            codex_cli_scan,
+            codex_cli_inspect,
+            codex_cli_models,
+            codex_cli_test,
+            write_mcp_rules,
+            check_mcp_rules,
+            minimax_cli_scan,
+            minimax_cli_inspect,
+            minimax_cli_models,
+            minimax_cli_test,
+            gemini_cli_scan,
+            gemini_cli_inspect,
+            gemini_cli_models,
+            gemini_cli_test,
+            antigravity_cli_scan,
+            antigravity_cli_inspect,
+            antigravity_cli_models,
+            antigravity_cli_test,
+            mcp_config_preview,
+            mcp_config_apply,
+            gemini_desktop_mcp_command,
+            gemini_desktop_export_launcher,
+            topics::topic_list,
+            topics::topic_read,
+            topics::topic_save,
+            topics::topic_member_read,
+            topics::topic_task_prepare,
+            topics::topic_batch,
+            topics::topic_task_list,
+            topics::topic_task_claim,
+            topics::topic_task_submit,
+            topics::topic_task_apply,
+            topics::topic_context,
+            topics::topic_draft_list,
+            topics::topic_draft_apply,
             usage::usage_scan,
             usage::usage_overview,
             usage::usage_sessions,
@@ -1144,9 +1254,15 @@ pub fn run() {
             weknora::access::weknora_discard_scope,
             weknora::weknora_sessions,
             weknora::weknora_session,
+            weknora::weknora_generation_prompt,
+            weknora::weknora_save_generation_prompt,
+            weknora::weknora_improve_generation_prompt,
             weknora::weknora_generate,
             weknora::weknora_cancel,
             weknora::actions::weknora_process,
+            weknora::recycle_bin::weknora_recycle_list,
+            weknora::recycle_bin::weknora_recycle_restore,
+            weknora::recycle_bin::weknora_recycle_remove,
             weknora::actions::weknora_open_history,
             weknora::actions::weknora_clear_failure,
             weknora::weknora_history,

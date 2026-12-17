@@ -3,6 +3,17 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 
 export type PublishTab = 'select' | 'preview' | 'history';
 
+export const publishTabLabels = {
+  select: '会话转知识',
+  preview: '知识预览',
+  history: '转换记录',
+} satisfies Record<PublishTab, string>;
+
+// 兼容已保存的类型名称，统一在界面显示为“合并知识”。
+export function knowledgeKindLabel(kind: string) {
+  return kind === '合并资料' ? '合并知识' : kind;
+}
+
 export interface WeKnoraSettings {
   baseUrl: string;
   knowledgeBaseId: string;
@@ -83,6 +94,12 @@ export function parseLabel(status: string) {
 
 export const listSessions = () => invoke<ConversationSession[]>('weknora_sessions');
 export const readSession = (id: string) => invoke<ConversationDetail>('weknora_session', { id });
+export const loadGenerationPrompt = () =>
+  invoke<{ template: string; defaultTemplate: string }>('weknora_generation_prompt');
+export const saveGenerationPrompt = (template: string) =>
+  invoke<void>('weknora_save_generation_prompt', { template });
+export const improveGenerationPrompt = (template: string, idea: string) =>
+  invoke<string>('weknora_improve_generation_prompt', { template, idea });
 function channel(callback: (stage: string) => void) {
   const progress = new Channel<string>();
   progress.onmessage = callback;
@@ -91,13 +108,40 @@ function channel(callback: (stage: string) => void) {
 
 export const generateBatch = (ids: string[], single: boolean, callback: (stage: string) => void) =>
   invoke<PublishBatch>('weknora_generate', { ids, single, progress: channel(callback) });
-export type DraftAction = 'merge' | 'expand' | 'focus' | 'delete';
-export function processDrafts(batch: PublishBatch, positions: number[], action: DraftAction, instruction: string, callback: (stage: string) => void) {
+export type DraftAction = 'merge' | 'expand' | 'delete';
+export type RecycleReason = DraftAction | 'focus';
+export interface DraftProcessOptions {
+  action: DraftAction;
+  instruction: string;
+  useModel: boolean;
+  recycleOriginals: boolean;
+}
+
+export function processDrafts(batch: PublishBatch, positions: number[], options: DraftProcessOptions, callback: (step: number) => void) {
   const selected = positions.map(index => ({
     index, draft: batch.items[index].draft, documentId: batch.items[index].upload?.document?.id ?? null,
   }));
-  return invoke<PublishBatch | null>('weknora_process', { id: batch.id, selected, action, instruction, progress: channel(callback) });
+  const progress = new Channel<number>();
+  progress.onmessage = callback;
+  return invoke<PublishBatch | null>('weknora_process', { id: batch.id, selected, options, progress });
 }
+
+export interface RecycledDraft {
+  id: string;
+  batchId: string;
+  title: string;
+  kind: string;
+  reason: RecycleReason;
+  recycledAt: string;
+  expiresAt: string;
+}
+export const listRecycledDrafts = () => invoke<RecycledDraft[]>('weknora_recycle_list');
+export const restoreRecycledDrafts = (batchId: string, ids: string[]) =>
+  invoke<PublishBatch>('weknora_recycle_restore', { batchId, ids });
+type RecycleRemoval = { scope: 'selected'; batches: Record<string, string[]> } | { scope: 'all' };
+export const removeRecycledDrafts = (request: RecycleRemoval) =>
+  invoke<{ removed: number; failures: string[] }>('weknora_recycle_remove', { request });
+
 export const cancelModelTask = () => invoke<void>('weknora_cancel');
 export const openHistory = () => invoke<void>('weknora_open_history');
 export const clearFailure = (id: string) => invoke<void>('weknora_clear_failure', { id });

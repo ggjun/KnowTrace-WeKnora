@@ -1,7 +1,7 @@
 use crate::{
     codex::{self, CodexTurn, RolloutCursor},
     config::{AppConfig, ServiceConfig, ServiceCredentials, ServiceKind, ServiceProvider},
-    harness, external_sessions,
+    external_sessions, harness,
     model_api::{self, ArchiveTopic},
     pipeline::{EmbeddingJob, Pipeline},
     AppState,
@@ -50,9 +50,28 @@ impl WorkspaceAccess for AppState {
 }
 
 fn service_ready(service: &ServiceConfig) -> bool {
-    let builtin = matches!(service.provider, Some(ServiceProvider::Openai | ServiceProvider::Deepseek | ServiceProvider::Minimax | ServiceProvider::Aihubmix))
-        || matches!(url::Url::parse(&service.base_url).ok().and_then(|url| url.host_str().map(str::to_string)).as_deref(),
-            Some("api.openai.com" | "api.deepseek.com" | "aihubmix.com" | "api.minimax.cn" | "api.minimax.io" | "api.minimaxi.com"));
+    let builtin = matches!(
+        service.provider,
+        Some(
+            ServiceProvider::Openai
+                | ServiceProvider::Deepseek
+                | ServiceProvider::Minimax
+                | ServiceProvider::Aihubmix
+        )
+    ) || matches!(
+        url::Url::parse(&service.base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_string))
+            .as_deref(),
+        Some(
+            "api.openai.com"
+                | "api.deepseek.com"
+                | "aihubmix.com"
+                | "api.minimax.cn"
+                | "api.minimax.io"
+                | "api.minimaxi.com"
+        )
+    );
     service.has_api_key || !builtin
 }
 
@@ -78,7 +97,9 @@ impl SourceBaseline {
     pub fn apply(&self, pipeline: &mut Pipeline, enabled_at: &str) -> Result<(), String> {
         match self {
             Self::Codex(directory, cursors) => pipeline.baseline(directory, enabled_at, cursors),
-            Self::External(source) => pipeline.set_meta(&external_sessions::source_key(source), enabled_at),
+            Self::External(source) => {
+                pipeline.set_meta(&external_sessions::source_key(source), enabled_at)
+            }
             Self::Harness(directory, cursors) => {
                 pipeline.baseline_harness(directory, enabled_at, cursors)
             }
@@ -126,21 +147,34 @@ pub fn collect_activations(
 
 pub fn started_at(pipeline: &Pipeline, config: &AppConfig) -> Result<Option<String>, String> {
     let mut times = Vec::new();
-    for (source, key) in [("codex", "enabled_at"), ("codex-cli", "codex-cli_enabled_at"), ("codex-app", "codex-app_enabled_at"), ("harness", "harness_enabled_at")] {
+    for (source, key) in [
+        ("codex", "enabled_at"),
+        ("codex-cli", "codex-cli_enabled_at"),
+        ("codex-app", "codex-app_enabled_at"),
+        ("harness", "harness_enabled_at"),
+    ] {
         if config
             .archive_sources
             .iter()
             .any(|selected| selected == source)
         {
             let time = pipeline.meta(key)?;
-            let time = if matches!(source, "codex-cli" | "codex-app") { time.max(pipeline.meta("enabled_at")?) } else { time };
+            let time = if matches!(source, "codex-cli" | "codex-app") {
+                time.max(pipeline.meta("enabled_at")?)
+            } else {
+                time
+            };
             if let Some(time) = time {
                 times.push(time);
             }
         }
     }
     for (source, _) in external_sessions::SOURCES {
-        if config.archive_sources.iter().any(|selected| selected == source) {
+        if config
+            .archive_sources
+            .iter()
+            .any(|selected| selected == source)
+        {
             times.extend(pipeline.meta(&external_sessions::source_key(source))?);
         }
     }
@@ -183,18 +217,22 @@ pub fn start(app: &AppHandle) {
             };
             match prepared {
                 Ok(Ok(Some(job))) => {
-                    let cli_extract: fn(&str, &str, &str) -> Result<crate::codex_cli::CliExtraction, crate::codex_cli::CliError> = match job.cli_provider.as_str() {
+                    let cli_extract: fn(
+                        &str,
+                        &str,
+                        &str,
+                    ) -> Result<
+                        crate::codex_cli::CliExtraction,
+                        crate::codex_cli::CliError,
+                    > = match job.cli_provider.as_str() {
                         "geminiCli" => crate::gemini_cli::extract,
                         "antigravityCli" => crate::antigravity_cli::extract,
                         "minimaxCli" => crate::minimax_cli::extract,
                         _ => crate::codex_cli::extract,
                     };
-                    if let Err(error) = execute_chat_job_with(
-                        &*chat_app.state::<AppState>(),
-                        job,
-                        cli_extract,
-                    )
-                    .await
+                    if let Err(error) =
+                        execute_chat_job_with(&*chat_app.state::<AppState>(), job, cli_extract)
+                            .await
                     {
                         set_error(&chat_app.state::<AppState>(), error);
                     }
@@ -214,7 +252,9 @@ pub fn start(app: &AppHandle) {
             match prepared {
                 Ok(Some((root, job, credentials))) => {
                     let state = embedding_app.state::<AppState>();
-                    if let Err(error) = state.with_workspace(&root, |_, pipeline| pipeline.record_memory_embedding_request(&job)) {
+                    if let Err(error) = state.with_workspace(&root, |_, pipeline| {
+                        pipeline.record_memory_embedding_request(&job)
+                    }) {
                         set_error(&state, error);
                         continue;
                     }
@@ -241,7 +281,11 @@ async fn execute_chat_job_with<W, F>(
 ) -> Result<(), String>
 where
     W: WorkspaceAccess,
-    F: FnOnce(&str, &str, &str) -> Result<crate::codex_cli::CliExtraction, crate::codex_cli::CliError>
+    F: FnOnce(
+            &str,
+            &str,
+            &str,
+        ) -> Result<crate::codex_cli::CliExtraction, crate::codex_cli::CliError>
         + Send
         + 'static,
 {
@@ -264,21 +308,22 @@ where
         let (prompt, truncated) = model_api::extraction_prompt(&turn, &topics);
         let cli_turn = turn.clone();
         let cli_topics = topics.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            match cli_extract(&path, &model, &prompt) {
+        let result =
+            tokio::task::spawn_blocking(move || match cli_extract(&path, &model, &prompt) {
                 Ok(result) => (
                     model_api::parse_extraction(&result.content, &cli_turn, &cli_topics),
                     result.usage,
                 ),
                 Err(error) => (Err(error.message), error.usage),
-            }
-        })
-        .await;
+            })
+            .await;
         let (result, usage) = result.unwrap_or_else(|error| (Err(error.to_string()), None));
         workspace.with_workspace(&root, |_, pipeline| {
             pipeline.record_cli_usage(&turn.source_id, usage.as_ref())
         })?;
-        if let Err(error) = &result { cli_error = Some(error.clone()); }
+        if let Err(error) = &result {
+            cli_error = Some(error.clone());
+        }
         if let Ok(memories) = result {
             cli_success = Some(model_api::ChatExtraction {
                 memories,
@@ -294,7 +339,10 @@ where
     } else {
         if !chat_ready {
             return workspace.with_workspace(&root, |_, pipeline| {
-                let reason = cli_error.as_deref().map(|error| format!("CLI 归档失败：{error}；未配置聊天 API 密钥")).unwrap_or_else(|| "未配置聊天 API 密钥".into());
+                let reason = cli_error
+                    .as_deref()
+                    .map(|error| format!("CLI 归档失败：{error}；未配置聊天 API 密钥"))
+                    .unwrap_or_else(|| "未配置聊天 API 密钥".into());
                 pipeline.turn_failed(&turn.source_id, &reason)
             });
         }
@@ -305,14 +353,19 @@ where
                         pipeline.mark_extracting(&turn.source_id)?;
                     }
                     pipeline.record_chat_request(&turn.source_id)?;
-                    if cli_backend { pipeline.set_meta(&format!("cli_fallback:{}", turn.source_id), "1")?; }
+                    if cli_backend {
+                        pipeline.set_meta(&format!("cli_fallback:{}", turn.source_id), "1")?;
+                    }
                     Ok(())
                 })?;
                 model_api::chat_extract(&credentials, &turn, &topics).await
             }
             Err(error) => {
                 return workspace.with_workspace(&root, |_, pipeline| {
-                    let reason = cli_error.as_deref().map(|cli| format!("CLI 归档失败：{cli}；备用 API 不可用：{error}")).unwrap_or(error);
+                    let reason = cli_error
+                        .as_deref()
+                        .map(|cli| format!("CLI 归档失败：{cli}；备用 API 不可用：{error}"))
+                        .unwrap_or(error);
                     pipeline.turn_failed(&turn.source_id, &reason)
                 });
             }
@@ -412,9 +465,13 @@ fn prepare_chat(app: &AppHandle) -> Result<Option<ChatJob>, String> {
         return Ok(None);
     };
     if let Err(error) = state.with_workspace(&root, |vault, pipeline| {
-        if vault.has_active_topic_claims()? { scan_claims(vault, pipeline, &config)?; }
+        if vault.has_active_topic_claims()? {
+            scan_claims(vault, pipeline, &config)?;
+        }
         Ok(())
-    }) { set_error(&state, error); }
+    }) {
+        set_error(&state, error);
+    }
     if !config.archive_enabled {
         return Ok(None);
     }
@@ -438,7 +495,11 @@ fn prepare_chat(app: &AppHandle) -> Result<Option<ChatJob>, String> {
     })
 }
 
-fn scan_claims(vault: &mut crate::storage::Vault, pipeline: &Pipeline, config: &AppConfig) -> Result<(), String> {
+fn scan_claims(
+    vault: &mut crate::storage::Vault,
+    pipeline: &Pipeline,
+    config: &AppConfig,
+) -> Result<(), String> {
     let mut errors = Vec::new();
     let codex_cursors = pipeline.claim_codex_cursors()?;
     let harness_cursors = pipeline.claim_harness_cursors()?;
@@ -448,11 +509,16 @@ fn scan_claims(vault: &mut crate::storage::Vault, pipeline: &Pipeline, config: &
             let cursor = codex_cursors.get(&path).cloned().unwrap_or_default();
             let batch = match codex::read_rollout(&path, &cursor, "2000-01-01T00:00:00Z") {
                 Ok(batch) => batch,
-                Err(error) => { errors.push(error); continue; }
+                Err(error) => {
+                    errors.push(error);
+                    continue;
+                }
             };
             vault.release_topic_tasks_for_receipts(&batch.ended_claims)?;
             pipeline.save_claim_cursor(false, &path, &batch.cursor)?;
-            if !vault.has_active_topic_claims()? { return Ok(()); }
+            if !vault.has_active_topic_claims()? {
+                return Ok(());
+            }
         }
     }
     let harness_root = harness::root_directory(Path::new(&config.harness_directory));
@@ -461,14 +527,23 @@ fn scan_claims(vault: &mut crate::storage::Vault, pipeline: &Pipeline, config: &
             let cursor = harness_cursors.get(&path).cloned().unwrap_or_default();
             let batch = match harness::read_turns(&path, &cursor, "2000-01-01T00:00:00Z") {
                 Ok(batch) => batch,
-                Err(error) => { errors.push(error); continue; }
+                Err(error) => {
+                    errors.push(error);
+                    continue;
+                }
             };
             vault.release_topic_tasks_for_receipts(&batch.ended_claims)?;
             pipeline.save_claim_cursor(true, &path, &batch.cursor)?;
-            if !vault.has_active_topic_claims()? { return Ok(()); }
+            if !vault.has_active_topic_claims()? {
+                return Ok(());
+            }
         }
     }
-    if errors.is_empty() { Ok(()) } else { Err(errors.join("；")) }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("；"))
+    }
 }
 
 fn scan(state: &AppState, root: &Path, config: &AppConfig) -> Vec<String> {
@@ -685,8 +760,13 @@ pub(crate) fn assign_waiting_projects(
     Ok(())
 }
 
-pub(crate) fn assign_waiting_folders(pipeline: &mut Pipeline, config: &AppConfig) -> Result<(), String> {
-    if config.repository_mode != "folder" { return Ok(()); }
+pub(crate) fn assign_waiting_folders(
+    pipeline: &mut Pipeline,
+    config: &AppConfig,
+) -> Result<(), String> {
+    if config.repository_mode != "folder" {
+        return Ok(());
+    }
     for mut turn in pipeline.unassigned_turns()? {
         apply_repository_mode(std::slice::from_mut(&mut turn), config);
         pipeline.assign_folder_turn(&turn)?;
@@ -695,15 +775,21 @@ pub(crate) fn assign_waiting_folders(pipeline: &mut Pipeline, config: &AppConfig
 }
 
 fn apply_repository_mode(turns: &mut [CodexTurn], config: &AppConfig) {
-    if config.repository_mode != "folder" { return; }
+    if config.repository_mode != "folder" {
+        return;
+    }
     for turn in turns {
         let mut paths = turn.produced_files.clone();
         crate::code_context::collect_paths(&turn.user_text, &turn.cwd, &mut paths);
         crate::code_context::collect_paths(&turn.assistant_text, &turn.cwd, &mut paths);
         for repository in &turn.code_repositories {
-            for file in &repository.files { paths.insert(Path::new(&repository.root).join(file)); }
+            for file in &repository.files {
+                paths.insert(Path::new(&repository.root).join(file));
+            }
         }
-        let Some(repository) = crate::git::folder_repository(Path::new(&turn.cwd), &config.repository_roots) else {
+        let Some(repository) =
+            crate::git::folder_repository(Path::new(&turn.cwd), &config.repository_roots)
+        else {
             turn.repository_remote = None;
             turn.code_repositories.clear();
             continue;
@@ -711,12 +797,26 @@ fn apply_repository_mode(turns: &mut [CodexTurn], config: &AppConfig) {
         turn.repository_name = repository.name.clone();
         let mut repositories = vec![repository];
         for path in paths {
-            if let Some(mut repository) = crate::git::folder_repository(&path, &config.repository_roots) {
-                let relative = path.strip_prefix(&repository.root).ok().map(|path| path.to_string_lossy().into_owned());
-                if let Some(existing) = repositories.iter_mut().find(|existing| existing.id == repository.id) {
-                    if let Some(relative) = relative { if !existing.files.contains(&relative) { existing.files.push(relative); } }
+            if let Some(mut repository) =
+                crate::git::folder_repository(&path, &config.repository_roots)
+            {
+                let relative = path
+                    .strip_prefix(&repository.root)
+                    .ok()
+                    .map(|path| path.to_string_lossy().into_owned());
+                if let Some(existing) = repositories
+                    .iter_mut()
+                    .find(|existing| existing.id == repository.id)
+                {
+                    if let Some(relative) = relative {
+                        if !existing.files.contains(&relative) {
+                            existing.files.push(relative);
+                        }
+                    }
                 } else {
-                    if let Some(relative) = relative { repository.files.push(relative); }
+                    if let Some(relative) = relative {
+                        repository.files.push(relative);
+                    }
                     repositories.push(repository);
                 }
             }

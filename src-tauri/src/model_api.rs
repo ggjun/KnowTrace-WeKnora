@@ -462,17 +462,23 @@ pub(crate) async fn post_json_with_timeout(
 ) -> Result<Value, String> {
     let mini_max_chat = suffix == "chat/completions" && is_minimax_endpoint(&service.base_url);
     if suffix == "chat/completions" && is_deepseek_endpoint(&service.base_url) {
-        let limit = body
+        if let Some(limit) = body
             .as_object_mut()
-            .unwrap()
-            .remove("max_completion_tokens")
-            .unwrap();
-        body["max_tokens"] = limit;
+            .and_then(|fields| fields.remove("max_completion_tokens"))
+        {
+            body["max_tokens"] = limit;
+        }
         body["thinking"] = json!({"type": "disabled"});
     } else if mini_max_chat {
         body.as_object_mut().unwrap().remove("response_format");
         body["reasoning_split"] = json!(true);
         body["reasoning_effort"] = json!("low");
+    } else if suffix == "chat/completions" {
+        if let Some(effort) = service.reasoning_effort.request_value() {
+            // 部分推理模型启用思考后不支持设置采样温度。
+            body.as_object_mut().unwrap().remove("temperature");
+            body["reasoning_effort"] = json!(effort);
+        }
     }
     let mut response = request_with_timeout(service, suffix, Some(body), timeout).await?;
     if mini_max_chat {
@@ -584,7 +590,9 @@ async fn request_with_timeout(
         } else if error.is_connect() {
             "无法连接 API 服务，请检查地址和网络".to_string()
         } else {
-            "API 请求失败，请检查服务配置".to_string()
+            let detail = sanitize_api_error(&error.to_string(), &service.api_key, 192)
+                .replace(&service.base_url, "[服务地址]");
+            format!("API 请求失败：{detail}")
         }
     })?;
     let status = response.status();
@@ -606,6 +614,14 @@ async fn request_with_timeout(
         } else {
             format!("API 返回 HTTP {}：{}", status.as_u16(), details.join("；"))
         });
+    }
+    if response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/event-stream"))
+    {
+        return read_chat_stream(response, service, timeout).await;
     }
     let body: Value = response.json().await.map_err(|error| {
         if error.is_timeout() {
@@ -629,6 +645,76 @@ async fn request_with_timeout(
         }
     }
     Ok(body)
+}
+
+/// 汇集 OpenAI 兼容事件流中的正文与结束原因。仅在服务发送结束信号后交付结果。
+async fn read_chat_stream(
+    mut response: reqwest::Response,
+    service: &ServiceCredentials,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let mut pending = Vec::new();
+    let mut content = String::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        if error.is_timeout() {
+            format!(
+                "API 请求超时（单次上限 {} 秒），请缩小范围或检查模型服务后重试",
+                timeout.as_secs()
+            )
+        } else {
+            "模型响应连接在输出完成前中断，请重试".to_owned()
+        }
+    })? {
+        pending.extend_from_slice(&chunk);
+        let mut consumed = 0;
+        for line in pending.split_inclusive(|byte| *byte == b'\n') {
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            consumed += line.len();
+            let Some(data) = line.strip_prefix(b"data:") else {
+                continue;
+            };
+            let data = std::str::from_utf8(data)
+                .map_err(|_| "模型输出不是有效的 UTF-8")?
+                .trim();
+            if data.is_empty() {
+                continue;
+            }
+            if data == "[DONE]" {
+                return Ok(
+                    json!({"choices":[{"message":{"content":content},"finish_reason":"stop"}]}),
+                );
+            }
+            let event: Value =
+                serde_json::from_str(data).map_err(|_| "模型返回的流式事件格式有误")?;
+            if let Some(error) = event.get("error") {
+                let detail = error["message"]
+                    .as_str()
+                    .or_else(|| error.as_str())
+                    .unwrap_or("未知错误");
+                let detail = sanitize_api_error(detail, &service.api_key, 384);
+                return Err(format!("模型服务报告流式输出错误：{detail}"));
+            }
+            let choice = &event["choices"][0];
+            if let Some(text) = choice["delta"]["content"].as_str() {
+                content.push_str(text);
+                if content.len() > 256 * 1024 {
+                    return Err("Markdown 正文超过 256 KB".into());
+                }
+            }
+            if let Some(reason) = choice["finish_reason"].as_str() {
+                return Ok(
+                    json!({"choices":[{"message":{"content":content},"finish_reason":reason}]}),
+                );
+            }
+        }
+        pending.drain(..consumed);
+        if pending.len() > 1024 * 1024 {
+            return Err("模型返回的流式事件过大".into());
+        }
+    }
+    Err("模型响应连接在输出完成前中断，请重试".into())
 }
 
 fn sanitize_api_error(value: &str, api_key: &str, limit: usize) -> String {

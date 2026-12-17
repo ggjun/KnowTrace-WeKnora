@@ -162,12 +162,16 @@ fn build_edit(target: &Target, endpoint: &str) -> Result<Edit, String> {
     let source = existing.as_deref().unwrap_or_default();
     let (server_name, snippet, updated) = match target.client {
         Client::Codex => codex_edit(source, endpoint)?,
-        Client::Minimax => {
-            json_edit(if existing.is_some() { source } else { "{}\n" }, endpoint, false)?
-        }
-        Client::Antigravity => {
-            json_edit(if existing.is_some() { source } else { "{}\n" }, endpoint, true)?
-        }
+        Client::Minimax => json_edit(
+            if existing.is_some() { source } else { "{}\n" },
+            endpoint,
+            false,
+        )?,
+        Client::Antigravity => json_edit(
+            if existing.is_some() { source } else { "{}\n" },
+            endpoint,
+            true,
+        )?,
     };
     Ok(Edit {
         path,
@@ -232,36 +236,47 @@ fn codex_edit(source: &str, endpoint: &str) -> Result<(String, String, Option<St
     Ok((name, snippet, Some(updated)))
 }
 
-fn json_edit(source: &str, endpoint: &str, antigravity: bool) -> Result<(String, String, Option<String>), String> {
+fn json_edit(
+    source: &str,
+    endpoint: &str,
+    antigravity: bool,
+) -> Result<(String, String, Option<String>), String> {
     type Object<'a> = BTreeMap<String, &'a RawValue>;
     let root: Object<'_> =
         serde_json::from_str(source).map_err(|_| "现有 MCP 配置不是有效的 JSON 对象")?;
     let server_source = root.get("mcpServers").map(|raw| raw.get());
     let servers: Object<'_> = match server_source {
-        Some(text) => {
-            serde_json::from_str(text).map_err(|_| "mcpServers 必须是对象")?
-        }
+        Some(text) => serde_json::from_str(text).map_err(|_| "mcpServers 必须是对象")?,
         None => BTreeMap::new(),
     };
     for (name, raw) in &servers {
         let entry: serde_json::Value =
             serde_json::from_str(raw.get()).map_err(|_| "MCP 服务器配置无效")?;
         let matches = if antigravity {
-            entry["serverUrl"].as_str().or_else(|| entry["url"].as_str()) == Some(endpoint)
-                && entry["command"].is_null() && entry["disabled"].as_bool() != Some(true)
+            entry["serverUrl"]
+                .as_str()
+                .or_else(|| entry["url"].as_str())
+                == Some(endpoint)
+                && entry["command"].is_null()
+                && entry["disabled"].as_bool() != Some(true)
         } else {
             entry["url"].as_str() == Some(endpoint) && entry["type"].as_str() == Some("http")
         };
-        if matches && entry["enabled"].as_bool() != Some(false)
-        {
+        if matches && entry["enabled"].as_bool() != Some(false) {
             return Ok((name.clone(), String::new(), None));
         }
     }
     let name = available_name(|candidate| servers.contains_key(candidate));
     let entry = if antigravity {
-        format!("\"{name}\": {{\n      \"serverUrl\": {}\n    }}", json!(endpoint))
+        format!(
+            "\"{name}\": {{\n      \"serverUrl\": {}\n    }}",
+            json!(endpoint)
+        )
     } else {
-        format!("\"{name}\": {{\n      \"type\": \"http\",\n      \"url\": {}\n    }}", json!(endpoint))
+        format!(
+            "\"{name}\": {{\n      \"type\": \"http\",\n      \"url\": {}\n    }}",
+            json!(endpoint)
+        )
     };
     let member = format!("\"mcpServers\": {{\n    {entry}\n  }}");
     let snippet = format!("{{\n  {member}\n}}");

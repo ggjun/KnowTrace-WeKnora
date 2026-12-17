@@ -829,9 +829,7 @@ fn rank(
     let mut groups: BTreeMap<&str, (&IndexedMemory, f64)> = BTreeMap::new();
     let mut compatible = 0;
     for entry in entries {
-        if !scope(&entry.memory.repository_id)
-            || entry.vector.len() != query.len()
-        {
+        if !scope(&entry.memory.repository_id) || entry.vector.len() != query.len() {
             continue;
         }
         compatible += 1;

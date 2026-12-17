@@ -41,35 +41,68 @@ fn command(path: &Path) -> Result<Command, String> {
         Command::new(path)
     };
     let paths = env::var_os("PATH").unwrap_or_default();
-    let extras = [directory.to_path_buf(), "/opt/homebrew/bin".into(), "/usr/local/bin".into()];
-    program.env("PATH", env::join_paths(extras.into_iter().chain(env::split_paths(&paths))).map_err(|e| e.to_string())?);
+    let extras = [
+        directory.to_path_buf(),
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+    ];
+    program.env(
+        "PATH",
+        env::join_paths(extras.into_iter().chain(env::split_paths(&paths)))
+            .map_err(|e| e.to_string())?,
+    );
     Ok(program)
 }
 
 pub fn inspect(path: &str) -> Result<CliInfo, String> {
     let executable = Path::new(path);
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let output = command(executable)?.current_dir(temp.path()).env("GEMINI_CLI_HOME", temp.path()).arg("--version").output().map_err(|e| e.to_string())?;
+    let output = command(executable)?
+        .current_dir(temp.path())
+        .env("GEMINI_CLI_HOME", temp.path())
+        .arg("--version")
+        .output()
+        .map_err(|e| e.to_string())?;
     let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if !output.status.success() || semver::Version::parse(&version).is_err() {
         return Err("无法读取 Gemini CLI 版本".into());
     }
-    let help = command(executable)?.current_dir(temp.path()).env("GEMINI_CLI_HOME", temp.path()).arg("--help").output().map_err(|e| e.to_string())?;
+    let help = command(executable)?
+        .current_dir(temp.path())
+        .env("GEMINI_CLI_HOME", temp.path())
+        .arg("--help")
+        .output()
+        .map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&help.stdout);
-    if !help.status.success() || !["--output-format", "--approval-mode", "--model"].iter().all(|flag| text.contains(flag)) {
+    if !help.status.success()
+        || !["--output-format", "--approval-mode", "--model"]
+            .iter()
+            .all(|flag| text.contains(flag))
+    {
         return Err("所选程序不支持 Gemini CLI 的非交互模式".into());
     }
-    Ok(CliInfo { path: path.into(), version: format!("Gemini CLI {version}"), login_status: "使用 Gemini CLI 当前授权或环境变量".into() })
+    Ok(CliInfo {
+        path: path.into(),
+        version: format!("Gemini CLI {version}"),
+        login_status: "使用 Gemini CLI 当前授权或环境变量".into(),
+    })
 }
 
 pub fn scan() -> Vec<CliInfo> {
-    let names: &[&str] = if cfg!(windows) { &["gemini.exe", "gemini.cmd"] } else { &["gemini"] };
+    let names: &[&str] = if cfg!(windows) {
+        &["gemini.exe", "gemini.cmd"]
+    } else {
+        &["gemini"]
+    };
     let mut seen = HashSet::new();
     cli_search_directories()
         .into_iter()
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .filter(|path| path.is_file())
-        .filter(|path| path.canonicalize().is_ok_and(|canonical| seen.insert(canonical)))
+        .filter(|path| {
+            path.canonicalize()
+                .is_ok_and(|canonical| seen.insert(canonical))
+        })
         .filter_map(|path| inspect(path.to_str()?).ok())
         .collect()
 }
@@ -85,9 +118,12 @@ pub fn models(path: &str) -> Result<Vec<String>, String> {
     if !output.status.success() {
         return Err("Gemini CLI 无法列出模型，可跟随默认配置或手动指定模型".into());
     }
-    let items: Vec<Value> = serde_json::from_slice(&output.stdout)
-        .map_err(|_| "Gemini CLI 未返回 JSON 模型列表")?;
-    Ok(items.iter().filter_map(|item| item["modelId"].as_str().map(str::to_owned)).collect())
+    let items: Vec<Value> =
+        serde_json::from_slice(&output.stdout).map_err(|_| "Gemini CLI 未返回 JSON 模型列表")?;
+    Ok(items
+        .iter()
+        .filter_map(|item| item["modelId"].as_str().map(str::to_owned))
+        .collect())
 }
 
 pub fn extract(path: &str, model: &str, prompt: &str) -> Result<CliExtraction, CliError> {
@@ -121,7 +157,10 @@ pub fn extract(path: &str, model: &str, prompt: &str) -> Result<CliExtraction, C
     }
     fs::write(&settings, settings_data.to_string()).map_err(|e| e.to_string())?;
     let mut input = tempfile::tempfile_in(temp.path()).map_err(|e| e.to_string())?;
-    input.write_all(prompt.as_bytes()).and_then(|_| input.rewind()).map_err(|e| e.to_string())?;
+    input
+        .write_all(prompt.as_bytes())
+        .and_then(|_| input.rewind())
+        .map_err(|e| e.to_string())?;
     let mut process = command(Path::new(path))?;
     process
         .current_dir(temp.path())
@@ -135,33 +174,75 @@ pub fn extract(path: &str, model: &str, prompt: &str) -> Result<CliExtraction, C
         process.args(["--model", model.trim()]);
     }
     let output = process.output().map_err(|e| e.to_string())?;
-    let result: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|_| format!("Gemini CLI 未返回 JSON（{}），请检查 CLI 安装与登录状态", output.status))?;
+    let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+        format!(
+            "Gemini CLI 未返回 JSON（{}），请检查 CLI 安装与登录状态",
+            output.status
+        )
+    })?;
     let totals = result["stats"]["models"].as_object();
     let usage = totals.filter(|models| !models.is_empty()).map(|models| {
-        let (input_tokens, output_tokens) = models.values().fold((0, 0), |(input, output), model| (
-            input + model["tokens"]["input"].as_u64().unwrap_or_default(),
-            output + model["tokens"]["candidates"].as_u64().unwrap_or_default(),
-        ));
-        ApiUsage { input_tokens, output_tokens, reported: true }
+        let (input_tokens, output_tokens) =
+            models.values().fold((0, 0), |(input, output), model| {
+                (
+                    input + model["tokens"]["input"].as_u64().unwrap_or_default(),
+                    output + model["tokens"]["candidates"].as_u64().unwrap_or_default(),
+                )
+            });
+        ApiUsage {
+            input_tokens,
+            output_tokens,
+            reported: true,
+        }
     });
     if !output.status.success() || result["error"].is_object() {
-        let detail: String = result["error"]["message"].as_str().unwrap_or("请检查登录与当前模型").chars().take(240).collect();
-        return Err(CliError { message: format!("Gemini CLI 归档失败：{detail}"), usage });
+        let detail: String = result["error"]["message"]
+            .as_str()
+            .unwrap_or("请检查登录与当前模型")
+            .chars()
+            .take(240)
+            .collect();
+        return Err(CliError {
+            message: format!("Gemini CLI 归档失败：{detail}"),
+            usage,
+        });
     }
-    let content = result["response"].as_str().map(|text| unfenced_json(text).into())
-        .ok_or_else(|| CliError { message: "Gemini CLI 未返回文本".into(), usage: usage.clone() })?;
-    Ok(CliExtraction { content, usage, #[cfg(test)] usage_event: Some(result) })
+    let content = result["response"]
+        .as_str()
+        .map(|text| unfenced_json(text).into())
+        .ok_or_else(|| CliError {
+            message: "Gemini CLI 未返回文本".into(),
+            usage: usage.clone(),
+        })?;
+    Ok(CliExtraction {
+        content,
+        usage,
+        #[cfg(test)]
+        usage_event: Some(result),
+    })
 }
 
 pub fn test(path: &str, model: &str) -> CliTestResult {
     match extract(path, model, "只输出 JSON 对象：{\"memories\":[]}") {
         Ok(result) => {
-            let success = serde_json::from_str::<Value>(&result.content).is_ok_and(|value| value["memories"].is_array());
-            let message = if success { "当前模型测试成功" } else { "CLI 未返回有效的 memories 数组" };
-            CliTestResult { success, usage: result.usage, message: message.into() }
+            let success = serde_json::from_str::<Value>(&result.content)
+                .is_ok_and(|value| value["memories"].is_array());
+            let message = if success {
+                "当前模型测试成功"
+            } else {
+                "CLI 未返回有效的 memories 数组"
+            };
+            CliTestResult {
+                success,
+                usage: result.usage,
+                message: message.into(),
+            }
         }
-        Err(error) => CliTestResult { success: false, usage: error.usage, message: error.message },
+        Err(error) => CliTestResult {
+            success: false,
+            usage: error.usage,
+            message: error.message,
+        },
     }
 }
 
